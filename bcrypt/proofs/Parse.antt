@@ -1,0 +1,100 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading a hash: the three parts that the code decodes are the three parts of the spec.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Decide use dec_lt
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, true, ◌&&◌
+from Rattle.bcrypt.specs.Hash use Parts, assemble, parts
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What the code keeps of a decoded part: the bytes, if there are `n` of them
+abbrev pub sized : ℕ → Option (List ℕ) → Option (List ℕ)
+sized n (Some b) = cond (eqb (length b) n) (Some b) None
+sized n None = None
+
+pub to-is : (n : ℕ) (o r : Option (List ℕ)) →
+    ((bytes : List ℕ) → o ≡ Some bytes → length bytes ≡ n → r ≡ Some bytes) → (o ≡ None → r ≡ None) →
+    ((bytes : List ℕ) → o ≡ Some bytes → ¬ (length bytes ≡ n) → r ≡ None) → r ≡ sized n o
+to-is n o r fits fails wrong = go o refl
+  where
+    go : (x : Option (List ℕ)) → o ≡ x → r ≡ sized n x
+    go (Some b) e = here b e (eqb (length b) n) refl
+      where
+        here : (b : List ℕ) → o ≡ Some b → (t : Bool) → eqb (length b) n ≡ t → r ≡ cond t (Some b) None
+        here b e true et = fits b e (grind)
+        here b e false et = wrong b e (λ h. absurd (grind))
+    go None e = fails e
+
+pub sized-some : (n : ℕ) (d : Option (List ℕ)) (s : List ℕ) → Some s ≡ sized n d → (d ≡ Some s) × (length s ≡ n)
+sized-some n (Some b) s e = go (eqb (length b) n) refl
+  where
+    go : (t : Bool) → eqb (length b) n ≡ t → (Some b ≡ Some s) × (length s ≡ n)
+    go true et = let e2 : Some s ≡ Some b = rw et at e in let same : s ≡ b = cc in (sym (ap Some same), rw same (grind))
+    go false et = let e2 : Some s ≡ None = rw et at e in absurd cc
+sized-some n None s e = absurd cc
+
+pub sized-none : (n : ℕ) (b : List ℕ) → None ≡ sized n (Some b) → eqb (length b) n ≡ false
+sized-none n b e = go (eqb (length b) n) refl
+  where
+    go : (t : Bool) → eqb (length b) n ≡ t → t ≡ false
+    go true et = let e2 : None ≡ Some b = rw et at e in absurd cc
+    go false et = refl
+
+pub elem-byte : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → x ≡ get_or l i 0
+elem-byte l i x e = elim (dec_lt i (length l)) [
+  | yes lt ↦ let e2 = get_elem?-eq-get_or l 0 lt in cc
+  | no ge ↦ let e2 = get_elem?-eq-none l {n = i} (omega ge) in absurd cc
+]
+
+pub all-some : (c : Option ℕ) (d1 d2 : Option (List ℕ)) (c2 : ℕ) (s2 h2 : List ℕ) (p : Parts) →
+    c ≡ Some c2 → Some s2 ≡ sized 16 d1 → Some h2 ≡ sized 23 d2 → assemble c d1 d2 ≡ Some p → parts c2 s2 h2 ≡ p
+unfolding assemble
+all-some c d1 d2 c2 s2 h2 p ec e1 e2 got =
+    let a = sized-some 16 d1 s2 e1 in
+    let b = sized-some 23 d2 h2 e2 in
+    let t1 : eqb (length s2) 16 ≡ true = grind (a.1) in
+    let t2 : eqb (length h2) 23 ≡ true = grind (b.1) in
+    let g : Some (parts c2 s2 h2) ≡ Some p = rw (ec, a.0, b.0, t1, t2) at got in cc
+
+pub all-some-not : (c : Option ℕ) (d1 d2 : Option (List ℕ)) (c2 : ℕ) (s2 h2 : List ℕ) →
+    c ≡ Some c2 → Some s2 ≡ sized 16 d1 → Some h2 ≡ sized 23 d2 → assemble c d1 d2 ≡ None → true ≡ false
+unfolding assemble
+all-some-not c d1 d2 c2 s2 h2 ec e1 e2 got =
+    let a = sized-some 16 d1 s2 e1 in
+    let b = sized-some 23 d2 h2 e2 in
+    let t1 : eqb (length s2) 16 ≡ true = grind (a.1) in
+    let t2 : eqb (length h2) 23 ≡ true = grind (b.1) in
+    let g : Some (parts c2 s2 h2) ≡ None = rw (ec, a.0, b.0, t1, t2) at got in absurd cc
+
+pub cost-none : {P : Type 0} (c : Option ℕ) (d1 d2 : Option (List ℕ)) (p : Parts) →
+    c ≡ None → assemble c d1 d2 ≡ Some p → P
+unfolding assemble
+cost-none c d1 d2 p ec got = let g : None ≡ Some p = rw ec at got in absurd cc
+
+pub salt-none : {P : Type 0} (c : Option ℕ) (d1 d2 : Option (List ℕ)) (c2 : ℕ) (p : Parts) →
+    c ≡ Some c2 → None ≡ sized 16 d1 → assemble c d1 d2 ≡ Some p → P
+unfolding assemble
+salt-none {P = P} c d1 d2 c2 p ec e1 got = go d1 refl d2 refl
+  where
+    go : (x : Option (List ℕ)) → d1 ≡ x → (y : Option (List ℕ)) → d2 ≡ y → P
+    go None ex y ey = let g : None ≡ Some p = rw (ec, ex) at got in absurd cc
+    go (Some b) ex None ey = let g : None ≡ Some p = rw (ec, ex, ey) at got in absurd cc
+    go (Some b) ex (Some h) ey =
+      let t : eqb (length b) 16 ≡ false = sized-none 16 b (rw ex at e1) in
+      let g : None ≡ Some p = rw (ec, ex, ey, t) at got in absurd cc
+
+pub digest-none : {P : Type 0} (c : Option ℕ) (d1 d2 : Option (List ℕ)) (c2 : ℕ) (s2 : List ℕ) (p : Parts) →
+    c ≡ Some c2 → Some s2 ≡ sized 16 d1 → None ≡ sized 23 d2 → assemble c d1 d2 ≡ Some p → P
+unfolding assemble
+digest-none {P = P} c d1 d2 c2 s2 p ec e1 e2 got =
+    let a = sized-some 16 d1 s2 e1 in go a.0 (grind (a.1)) d2 refl
+  where
+    go : d1 ≡ Some s2 → eqb (length s2) 16 ≡ true → (y : Option (List ℕ)) → d2 ≡ y → P
+    go a0 t1 None ey = let g : None ≡ Some p = rw (ec, a0, ey) at got in absurd cc
+    go a0 t1 (Some h) ey =
+      let t : eqb (length h) 23 ≡ false = sized-none 23 h (rw ey at e2) in
+      let g : None ≡ Some p = rw (ec, a0, ey, t1, t) at got in absurd cc

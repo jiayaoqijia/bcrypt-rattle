@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="bcrypt-rattle: a padlock with a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 30 H16 V98 H26"/>
+    <path d="M102 30 H112 V98 H102"/>
+  </g>
+  <g fill="none" stroke="#7fa7ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 56 V44 A16 16 0 0 1 80 44 V56"/>
+    <rect x="38" y="56" width="52" height="42" rx="7"/>
+  </g>
+  <path d="M51 77 L60 86 L77 68" fill="none" stroke="#5fe3a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

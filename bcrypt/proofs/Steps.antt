@@ -1,0 +1,146 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on the steps of Blowfish and of its key schedule.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bcrypt.specs.Blowfish use encrypt, encrypt_times, f, fill, finish, next, repeat, round, rounds, stream_word,
+    xor_key
+from native.Bits use bit_xor-zero, bit_xor_comm
+from native.List use get_elem?, get_or, length, set
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub read : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ some x → get_or xs i 0 ≡ x
+read [] i x is = absurd cc
+read (y ∷ xs) zero x is = cc
+read (y ∷ xs) (suc i) x is = read xs i x is
+
+-- A list of two
+pub two : (xs : List ℕ) (a b : ℕ) → length xs ≡ 2 → get_elem? xs 0 ≡ some a → get_elem? xs 1 ≡ some b → xs ≡ [ a, b ]
+two [] a b n ia ib = absurd omega
+two (x ∷ []) a b n ia ib = absurd omega
+two (x ∷ y ∷ []) a b n ia ib = ap₂ (λ p q. p ∷ q ∷ []) cc cc
+two (x ∷ y ∷ z ∷ zs) a b n ia ib = absurd omega
+
+pub f-is : (s : List ℕ) (x a b c d w1 w2 : ℕ)
+    → get_elem? s (18 + x / 2 ^ 24) ≡ some a → get_elem? s (274 + x / 2 ^ 16 % 256) ≡ some b
+    → get_elem? s (530 + x / 2 ^ 8 % 256) ≡ some c → get_elem? s (786 + x % 256) ≡ some d
+    → w1 ≡ (a + b) % 2 ^ 32 → w2 ≡ (bit_xor w1 c + d) % 2 ^ 32 → w2 ≡ f s x
+unfolding f
+f-is s x a b c d w1 w2 ia ib ic id e1 e2 =
+    let A = read s (18 + x / 2 ^ 24) a ia in
+    let B = read s (274 + x / 2 ^ 16 % 256) b ib in
+    let C = read s (530 + x / 2 ^ 8 % 256) c ic in
+    let D = read s (786 + x % 256) d id in
+    let R : f s x ≡ (bit_xor ((a + b) % 2 ^ 32) c + d) % 2 ^ 32 = rw (A, B, C, D) refl in
+    e2 ∙ ap (λ y. (bit_xor y c + d) % 2 ^ 32) e1 ∙ sym R
+
+-- Two rounds of the loop of `encrypt`
+pub two-rounds : (s block : List ℕ) (i j l r p0 p1 l1 fa r1 r2 fb l2 : ℕ)
+    → rounds s (2 * i) block ≡ [ l, r ] → get_elem? s (2 * i) ≡ some p0 → get_elem? s (2 * i + 1) ≡ some p1
+    → l1 ≡ bit_xor l p0 → fa ≡ f s l1 → r1 ≡ bit_xor r fa → r2 ≡ bit_xor r1 p1 → fb ≡ f s r2 → l2 ≡ bit_xor l1 fb
+    → j ≡ i + 1 → rounds s (2 * j) block ≡ [ l2, r2 ]
+unfolding rounds round
+two-rounds s block i j l r p0 p1 l1 fa r1 r2 fb l2 so_far i0 i1 e_l1 e_fa e_r1 e_r2 e_fb e_l2 e_j =
+    let n : 2 * j ≡ suc (suc (2 * i)) = omega in
+    let k1 : suc (2 * i) ≡ 2 * i + 1 = omega in
+    let A : rounds s (2 * j) block ≡ round s (suc (2 * i)) (round s (2 * i) [ l, r ]) =
+      ap (λ m. rounds s m block) n ∙ ap (λ b. round s (suc (2 * i)) (round s (2 * i) b)) so_far in
+    let P0 : get_or s (2 * i) 0 ≡ p0 = read s (2 * i) p0 i0 in
+    let P1 : get_or s (suc (2 * i)) 0 ≡ p1 = ap (λ m. get_or s m 0) k1 ∙ read s (2 * i + 1) p1 i1 in
+    let L1 : bit_xor l (get_or s (2 * i) 0) ≡ l1 = ap (bit_xor l) P0 ∙ sym e_l1 in
+    let X : bit_xor (f s (bit_xor l (get_or s (2 * i) 0))) r ≡ r1 =
+      ap (λ y. bit_xor (f s y) r) L1 ∙ bit_xor_comm (f s l1) r ∙ ap (bit_xor r) (sym e_fa) ∙ sym e_r1 in
+    let C2 : bit_xor (bit_xor (f s (bit_xor l (get_or s (2 * i) 0))) r) (get_or s (suc (2 * i)) 0) ≡ r2 =
+      ap₂ bit_xor X P1 ∙ sym e_r2 in
+    let C1 : bit_xor (f s (bit_xor (bit_xor (f s (bit_xor l (get_or s (2 * i) 0))) r) (get_or s (suc (2 * i)) 0)))
+        (bit_xor l (get_or s (2 * i) 0)) ≡ l2 =
+      ap₂ (λ a b. bit_xor (f s a) b) C2 L1 ∙ bit_xor_comm (f s r2) l1 ∙ ap (bit_xor l1) (sym e_fb) ∙ sym e_l2 in
+    A ∙ ap₂ (λ a b. a ∷ b ∷ []) C1 C2
+
+pub enc-start : (s block : List ℕ) (a b : ℕ) → length block ≡ 2 → get_elem? block 0 ≡ some a
+    → get_elem? block 1 ≡ some b → rounds s (2 * 0) block ≡ [ a, b ]
+unfolding rounds
+enc-start s block a b n ia ib = two block a b n ia ib
+
+pub enc-end : (s block : List ℕ) (i l r p16 p17 l' r' : ℕ) → rounds s (2 * i) block ≡ [ l, r ] → i ≡ 8
+    → get_elem? s 16 ≡ some p16 → get_elem? s 17 ≡ some p17 → l' ≡ bit_xor l p16 → r' ≡ bit_xor r p17
+    → [ r', l' ] ≡ encrypt s block
+unfolding finish
+enc-end s block i l r p16 p17 l' r' so_far e_i i16 i17 e_l e_r =
+    let A : encrypt s block ≡ finish s [ l, r ] = ap (λ m. finish s (rounds s (2 * m) block)) (sym e_i) ∙ ap (finish s) so_far in
+    sym (A ∙ ap₂ (λ a b. a ∷ b ∷ []) (ap (bit_xor r) (read s 17 p17 i17) ∙ sym e_r)
+      (ap (bit_xor l) (read s 16 p16 i16) ∙ sym e_l))
+
+pub stream-is : (key : List ℕ) (i n a b c d r : ℕ) → n ≡ length key
+    → get_elem? key ((4 * i) % n) ≡ some a → get_elem? key ((4 * i + 1) % n) ≡ some b
+    → get_elem? key ((4 * i + 2) % n) ≡ some c → get_elem? key ((4 * i + 3) % n) ≡ some d
+    → r ≡ a * 256 ^ 3 + (b * 256 ^ 2 + (c * 256 ^ 1 + (d * 256 ^ 0 + 0)))
+    → r ≡ stream_word key i
+unfolding stream_word
+stream-is key i n a b c d r e_n ia ib ic id e_r =
+    let A : get_or key ((4 * i) % length key) 0 ≡ a = rw (← e_n) (read key ((4 * i) % n) a ia) in
+    let B : get_or key ((4 * i + 1) % length key) 0 ≡ b = rw (← e_n) (read key ((4 * i + 1) % n) b ib) in
+    let C : get_or key ((4 * i + 2) % length key) 0 ≡ c = rw (← e_n) (read key ((4 * i + 2) % n) c ic) in
+    let D : get_or key ((4 * i + 3) % length key) 0 ≡ d = rw (← e_n) (read key ((4 * i + 3) % n) d id) in
+    rw (A, B, C, D) omega
+
+pub xor-next : (s0 key s : List ℕ) (i j v w : ℕ) → s ≡ xor_key s0 key i → get_elem? s i ≡ some v
+    → w ≡ stream_word key i → j ≡ i + 1 → set s i (bit_xor v w) ≡ xor_key s0 key j
+unfolding xor_key
+xor-next s0 key s i j v w is_s is_v is_w is_j =
+    let n : j ≡ suc i = omega in
+    let A : xor_key s0 key j ≡ set (xor_key s0 key i) i (bit_xor (get_or (xor_key s0 key i) i 0) (stream_word key i)) =
+      ap (xor_key s0 key) n in
+    let B : set (xor_key s0 key i) i (bit_xor (get_or (xor_key s0 key i) i 0) (stream_word key i))
+        ≡ set s i (bit_xor v w) =
+      ap (λ t. set t i (bit_xor (get_or t i 0) (stream_word key i))) (sym is_s)
+      ∙ ap₂ (λ a b. set s i (bit_xor a b)) (read s i v is_v) (sym is_w) in
+    sym (A ∙ B)
+
+pub fill-next : (sw : ℕ → ℕ) (s0 s b : List ℕ) (k j l r l' r' : ℕ)
+    → (fill sw s0 k).0 ≡ s → (fill sw s0 k).1 ≡ [ l, r ]
+    → b ≡ encrypt s [ bit_xor l (sw (2 * k)), bit_xor r (sw (2 * k + 1)) ]
+    → length b ≡ 2 → get_elem? b 0 ≡ some l' → get_elem? b 1 ≡ some r' → j ≡ k + 1
+    → ((fill sw s0 j).0 ≡ set (set s (2 * k) l') (2 * k + 1) r') × ((fill sw s0 j).1 ≡ [ l', r' ])
+unfolding fill
+fill-next sw s0 s b k j l r l' r' is0 is1 is_b n_b i0 i1 e_j =
+    let n : j ≡ suc k = omega in
+    let N : next sw k (fill sw s0 k).0 (fill sw s0 k).1 ≡ b =
+      ap₂ (next sw k) is0 is1 ∙ sym is_b in
+    let B : b ≡ [ l', r' ] = two b l' r' n_b i0 i1 in
+    let E0 : (fill sw s0 j).0 ≡ set (set s (2 * k) l') (2 * k + 1) r' =
+      ap (λ m. (fill sw s0 m).0) n
+      ∙ ap₂ (λ t c. set (set t (2 * k) (get_or c 0 0)) (2 * k + 1) (get_or c 1 0)) is0 N
+      ∙ ap₂ (λ p q. set (set s (2 * k) p) (2 * k + 1) q) (read b 0 l' i0) (read b 1 r' i1) in
+    let E1 : (fill sw s0 j).1 ≡ [ l', r' ] = ap (λ m. (fill sw s0 m).1) n ∙ N ∙ B in
+    (E0, E1)
+
+pub no-salt-block : (s : List ℕ) (l r : ℕ) → encrypt s [ l, r ] ≡ encrypt s [ bit_xor l 0, bit_xor r 0 ]
+no-salt-block s l r = ap₂ (λ a b. encrypt s [ a, b ]) (sym (bit_xor-zero l)) (sym (bit_xor-zero r))
+
+pub fill-start : (sw : ℕ → ℕ) (s : List ℕ) → ((fill sw s 0).0 ≡ s) × ((fill sw s 0).1 ≡ [ 0, 0 ])
+unfolding fill
+fill-start sw s = (refl, refl)
+
+pub times-next : (s b block : List ℕ) (i j : ℕ) → b ≡ encrypt_times s i block → j ≡ i + 1
+    → encrypt s b ≡ encrypt_times s j block
+unfolding encrypt_times
+times-next s b block i j so_far e_j =
+    let n : j ≡ suc i = omega in ap (encrypt s) so_far ∙ sym (ap (λ m. encrypt_times s m block) n)
+
+pub repeat-next : (g : List ℕ → List ℕ) (x s : List ℕ) (n m : ℕ) → s ≡ repeat n g x → m ≡ n + 1
+    → g s ≡ repeat m g x
+unfolding repeat
+repeat-next g x s n m so_far e_m =
+    let k : m ≡ suc n = omega in ap g so_far ∙ sym (ap (λ t. repeat t g x) k)
+
+pub xor-start : (s0 key : List ℕ) → s0 ≡ xor_key s0 key 0
+unfolding xor_key
+xor-start s0 key = refl
+
+pub times-start : (s block : List ℕ) → block ≡ encrypt_times s 0 block
+unfolding encrypt_times
+times-start s block = refl

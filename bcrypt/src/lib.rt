@@ -1,0 +1,199 @@
+// Copyright 2026 The bcrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! bcrypt, the password hash of Provos and Mazières, with the interface of the Rust crate `bcrypt`.
+//!
+//! The proofs say that each function computes what the definitions in `specs` say. They say nothing of how long it
+//! takes: Blowfish reads its S-boxes at places that the password decides. They say nothing of how hard a hash is to
+//! break either.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod blowfish;
+mod hash;
+mod pi;
+mod radix;
+
+use std::fmt;
+use std::marker::Model;
+
+pub use blowfish::bcrypt;
+pub use hash::{
+    hash, hash_bytes, hash_with_result, hash_with_salt, hash_with_salt_bytes, non_truncating_hash,
+    non_truncating_hash_bytes, non_truncating_hash_with_result, non_truncating_hash_with_salt,
+    non_truncating_hash_with_salt_bytes, non_truncating_verify, verify,
+};
+
+/// The cost that the Rust crate suggests: 2^12 rounds of the key schedule.
+pub const DEFAULT_COST: u32 = 12;
+
+/// The prefix of a hash. They differ only in name: all four are hashed the same way, as in the Rust crate.
+#[derive(Clone, Copy, Drop)]
+pub enum Version {
+    TwoA,
+    TwoX,
+    TwoY,
+    TwoB,
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Version::TwoA => "2a",
+            Version::TwoB => "2b",
+            Version::TwoX => "2x",
+            Version::TwoY => "2y",
+        })
+    }
+}
+
+impl fmt::Debug for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Version::TwoA => "TwoA",
+            Version::TwoB => "TwoB",
+            Version::TwoX => "TwoX",
+            Version::TwoY => "TwoY",
+        })
+    }
+}
+
+/// Why a hash or a check failed
+#[derive(Drop)]
+pub enum BcryptError {
+    /// The cost is not 4 to 31.
+    CostNotAllowed(u32),
+    /// The text isn't a hash, for this reason.
+    InvalidHash(&'static str),
+    /// The system gave no random salt.
+    Rand,
+    /// A password of this many bytes, counting the zero at its end, is too long for the strict functions.
+    Truncation(usize),
+}
+
+/// What the functions give
+pub type BcryptResult<T> = Result<T, BcryptError>;
+
+impl fmt::Display for BcryptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BcryptError::CostNotAllowed(cost) => write!(f, "Cost needs to be between 4 and 31, got {}", cost),
+            BcryptError::InvalidHash(reason) => write!(f, "Invalid hash: {}", reason),
+            BcryptError::Rand => f.write_str("Rand error: no random bytes"),
+            BcryptError::Truncation(len) => write!(f, "Expected 72 bytes or fewer; found {} bytes", len),
+        }
+    }
+}
+
+impl fmt::Debug for BcryptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BcryptError::CostNotAllowed(cost) => write!(f, "CostNotAllowed({})", cost),
+            BcryptError::InvalidHash(reason) => write!(f, "InvalidHash({:?})", reason),
+            BcryptError::Rand => f.write_str("Rand"),
+            BcryptError::Truncation(len) => write!(f, "Truncation({})", len),
+        }
+    }
+}
+
+/// A hash in its parts: the cost, the salt, and the first 23 bytes of bcrypt. A contract sees it as `specs.Parts`.
+#[derive(Clone, Drop)]
+pub struct HashParts {
+    cost: u32,
+    salt: [u8; 16],
+    hash: [u8; 23],
+}
+
+impl Model for HashParts {
+    ghost Value = { specs.Parts };
+    ghost HashParts = { λ cost salt hash. specs.parts cost salt hash };
+}
+
+impl HashParts {
+    /// The cost
+    pub fn get_cost(&self) -> u32
+        ensures { result ≡ self.now.cost }
+    {
+        self.cost
+    }
+
+    /// The salt, as 16 bytes
+    pub fn get_salt_raw(&self) -> [u8; 16]
+        ensures { result ≡ self.now.salt }
+    {
+        self.salt
+    }
+
+    /// The salt in the radix-64 code of bcrypt, as 22 characters
+    pub fn get_salt(&self) -> String
+        ensures { result ≡ specs.encode self.now.salt }
+    {
+        let mut s = String::new();
+        radix::encode(&mut s, &self.salt);
+        s
+    }
+
+    /// The hash as text, with this version's prefix
+    pub fn format_for_version(&self, version: Version) -> String
+        ensures { result ≡ specs.format version self.now }
+        ensures size { length result ≡ 60 }
+    {
+        let mut s = String::new();
+        s.push('$');
+        s.push('2');
+        s.push(letter(version));
+        s.push('$');
+        s.push(digit(self.cost / 10 % 10));
+        s.push(digit(self.cost % 10));
+        s.push('$');
+        let salt: [u8; 16] = self.salt;
+        let hash: [u8; 23] = self.hash;
+        radix::encode(&mut s, &salt);
+        radix::encode(&mut s, &hash);
+        s
+    }
+}
+
+/// The letter of a version
+fn letter(version: Version) -> char
+    ensures { specs.version_text version ≡ [ 50, result ] }
+    ensures small { result < 128 }
+{
+    match version {
+        Version::TwoA => 'a',
+        Version::TwoX => 'x',
+        Version::TwoY => 'y',
+        Version::TwoB => 'b',
+    }
+}
+
+/// The character of a digit
+#[inline(always)]
+fn digit(d: u32) -> char
+    requires { d < 10 }
+    ensures { result ≡ 48 + d }
+{
+    (b'0' + d as u8) as char
+}
+
+impl fmt::Debug for HashParts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HashParts {{ cost: {}, salt: {:?}, hash: {:?} }}", self.cost, self.salt, self.hash)
+    }
+}
+
+/// The text of the hash, with the prefix $2b$
+impl fmt::Display for HashParts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.format_for_version(Version::TwoB))
+    }
+}
+
+impl std::str::FromStr for HashParts {
+    type Err = BcryptError;
+
+    fn from_str(s: &str) -> Result<HashParts, BcryptError> {
+        hash::split_hash(s.as_bytes())
+    }
+}

@@ -1,0 +1,73 @@
+// Copyright 2026 The bcrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Stores a password as a bcrypt hash and checks passwords against it, and proves of what.
+
+#![targets("x86_64-linux")]
+
+use bcrypt::{hash, hash_with_salt_bytes, verify, BcryptResult, DEFAULT_COST};
+
+ghost { from Rattle.bcrypt.specs use check, format, hash_result, parse };
+ghost { from Rattle.bcrypt.types use TwoB };
+
+/// The text of the hash of a password, with cost 10 and this salt.
+#[total]
+pub fn store(password: &[u8], salt: [u8; 16]) -> BcryptResult<[u8; 60]>
+    ensures {
+        (p : _) → hash_result password.now 10 salt false ≡ Ok p
+          → result ≡ Ok (format TwoB p)
+    }
+{
+    hash_with_salt_bytes(password, 10, salt)
+}
+
+/// Whether a password gives a stored hash. The cost and the salt come from the hash.
+#[total]
+pub fn matches(password: &[u8], stored: &str) -> BcryptResult<bool>
+    ensures {
+        (p : _) → parse stored.now ≡ Some p
+          → result ≡ check p (hash_result password.now p.cost p.salt false)
+    }
+{
+    verify(password, stored)
+}
+
+/// Prints whether a check came out as it should.
+#[unconfined]
+fn show(what: &str, result: BcryptResult<bool>) {
+    match result {
+        Ok(right) => println!("{}: {}", what, right),
+        Err(e) => println!("{}: {}", what, e),
+    }
+}
+
+#[unconfined]
+fn main() {
+    let salt = [0x26, 0x71, 0xd4, 0x8d, 0x6c, 0xd5, 0xc3, 0xa6, 0xc9, 0x26, 0x14, 0x0d, 0x2f, 0x28, 0x68, 0x12];
+    let stored = match store(b"correct horse battery staple", salt) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            println!("{}", e);
+            return;
+        }
+    };
+    let text = match std::str::from_utf8(&stored) {
+        Ok(text) => text,
+        Err(_) => return,
+    };
+    println!("stored: {}", text);
+    show("the right password", matches(b"correct horse battery staple", text));
+    show("a wrong password", matches(b"correct horse battery stapler", text));
+    // A hash that Python's bcrypt wrote, from the Rust crate's tests
+    let python = "$2b$04$EGdrhbKUv8Oc9vGiXX0HQOxSg445d458Muh7DAHskb6QbtCvdxcie";
+    show("a hash from Python", matches(b"correctbatteryhorsestapler", python));
+    show("not a hash", matches(b"x", "$2b$04$not-a-hash"));
+    // With a random salt, the text differs on each run
+    match hash(b"hunter2", DEFAULT_COST) {
+        Ok(text) => {
+            println!("random salt, cost {}: {} characters", DEFAULT_COST, text.len());
+            show("checked again", verify(b"hunter2", &text));
+        }
+        Err(e) => println!("{}", e),
+    }
+}

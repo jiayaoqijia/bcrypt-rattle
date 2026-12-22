@@ -1,0 +1,51 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Checking the bytes of a text and comparing two digests.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, Some, bit_or, bit_xor, eqb, false, ltb, true, ◌&&◌
+from Rattle.bcrypt.specs.Hash use all_ascii, same
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from native.List use drop, drop_of_length-le, get_elem?, length, lengths, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ascii-bad : (l : List ℕ) (i x : ℕ) → all_ascii (drop i l) ≡ all_ascii l → get_elem? l i ≡ Some x → 128 ≤ x →
+    false ≡ all_ascii l
+unfolding all_ascii
+ascii-bad l i x so_far is big =
+    let t : ltb x 128 ≡ false = grind in
+      sym (ap (λ r. all_ascii r) (drop_next l i is) ∙ rw t refl) ∙ so_far
+
+pub ascii-next : (l : List ℕ) (i x : ℕ) → all_ascii (drop i l) ≡ all_ascii l → get_elem? l i ≡ Some x → x < 128 →
+    all_ascii (drop (i + 1) l) ≡ all_ascii l
+unfolding all_ascii
+ascii-next l i x so_far is small =
+    let t : ltb x 128 ≡ true = grind in
+      sym (rw t refl) ∙ sym (ap (λ r. all_ascii r) (drop_next l i is)) ∙ so_far
+
+pub ascii-end : (l : List ℕ) (i : ℕ) → all_ascii (drop i l) ≡ all_ascii l → length l ≤ i → true ≡ all_ascii l
+unfolding all_ascii
+ascii-end l i so_far n = sym (ap all_ascii (drop_of_length-le l n)) ∙ so_far
+
+pub same-step : (xs ys : List ℕ) (x y : ℕ) → length xs ≡ length ys →
+    same (xs ++ [ x ]) (ys ++ [ y ]) ≡ (same xs ys && eqb x y)
+unfolding same
+same-step [] [] x y n = grind
+same-step [] (b ∷ ys) x y n = absurd (omega n)
+same-step (a ∷ xs) [] x y n = absurd (omega n)
+same-step (a ∷ xs) (b ∷ ys) x y n = rw (same-step xs ys x y (omega n)) grind
+
+pub zero-test : (d x y : ℕ) → eqb (bit_or d (bit_xor x y)) 0 ≡ (eqb d 0 && eqb x y)
+zero-test d x y = grind (bit_or-eq-zero_iff d (bit_xor x y), bit_xor-eq-zero_iff x y)
+
+pub same-next : (a b : List ℕ) (i x y d d2 : ℕ) → i < 23 → length a ≡ 23 → length b ≡ 23 →
+    eqb d 0 ≡ same (take i a) (take i b) → get_elem? a i ≡ Some x → get_elem? b i ≡ Some y →
+    d2 ≡ bit_or d (bit_xor x y) → eqb d2 0 ≡ same (take (i + 1) a) (take (i + 1) b)
+same-next a b i x y d d2 small la lb so_far ea eb is =
+    let n : length (take i a) ≡ length (take i b) = grind (lengths) in
+      ap (λ v. eqb v 0) is ∙ zero-test d x y ∙ ap (λ t. t && eqb x y) so_far
+      ∙ sym (same-step (take i a) (take i b) x y n)
+      ∙ sym (ap (λ l. same l (take (i + 1) b)) (take_next a i ea) ∙ ap (λ l. same (take i a ++ [ x ]) l) (take_next b i eb))

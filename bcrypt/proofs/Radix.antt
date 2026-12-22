@@ -1,0 +1,268 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The radix-64 code: what each round of the loops adds.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, ltb, true, ◌&&◌
+from Rattle.bcrypt.specs.Hash use chr, decode, encode, prepend, valid, value
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Text.Utf8 use encode as utf8
+from native.List use drop, drop_of_length-le, get_elem?, length, length-drop, lengths
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A character below 128 is one byte.
+pub one : (c : ℕ) → c < 128 → utf8 c ≡ [ c ]
+one c small = let t : ltb c 0x80 ≡ true = grind in rw t refl
+
+pub pushed : (old new : List ℕ) (c : ℕ) → new ≡ old ++ utf8 c → c < 128 → new ≡ old ++ [ c ]
+pushed old new c is small = is ∙ ap (λ l. old ++ l) (one c small)
+
+-- Three bytes from `i` on
+pub three : (l : List ℕ) (i a b c : ℕ) → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b →
+    get_elem? l (i + 2) ≡ Some c → drop i l ≡ a ∷ b ∷ c ∷ drop (i + 3) l
+three l i a b c ea eb ec =
+    let at2 : i + 1 + 1 ≡ i + 2 = omega in
+    let at3 : i + 2 + 1 ≡ i + 3 = omega in
+      drop_next l i ea
+      ∙ ap (λ r. a ∷ r) (drop_next l (i + 1) eb
+        ∙ ap (λ r. b ∷ r) (ap (λ k. drop k l) at2 ∙ drop_next l (i + 2) ec ∙ ap (λ k. c ∷ drop k l) at3))
+
+pub two-left : (l : List ℕ) (i a b : ℕ) → i + 2 ≡ length l → get_elem? l i ≡ Some a →
+    get_elem? l (i + 1) ≡ Some b → drop i l ≡ a ∷ b ∷ []
+two-left l i a b n ea eb =
+    let at2 : i + 1 + 1 ≡ i + 2 = omega in
+      drop_next l i ea
+      ∙ ap (λ r. a ∷ r) (drop_next l (i + 1) eb
+        ∙ ap (λ r. b ∷ r) (ap (λ k. drop k l) at2 ∙ drop_of_length-le l (omega n)))
+
+pub one-left : (l : List ℕ) (i a : ℕ) → i + 1 ≡ length l → get_elem? l i ≡ Some a → drop i l ≡ a ∷ []
+one-left l i a n ea = drop_next l i ea ∙ ap (λ r. a ∷ r) (drop_of_length-le l (omega n))
+
+-- ---- Encoding
+
+pub enc-next : (old o1 o2 o3 o4 bytes start : List ℕ) (i a b c x1 x2 x3 x4 : ℕ) →
+    old ++ encode (drop i bytes) ≡ start →
+    get_elem? bytes i ≡ Some a → get_elem? bytes (i + 1) ≡ Some b → get_elem? bytes (i + 2) ≡ Some c →
+    x1 ≡ chr (a / 4) → x1 < 128 → o1 ≡ old ++ utf8 x1 →
+    x2 ≡ chr (a % 4 * 16 + b / 16) → x2 < 128 → o2 ≡ o1 ++ utf8 x2 →
+    x3 ≡ chr (b % 16 * 4 + c / 64) → x3 < 128 → o3 ≡ o2 ++ utf8 x3 →
+    x4 ≡ chr (c % 64) → x4 < 128 → o4 ≡ o3 ++ utf8 x4 →
+    o4 ++ encode (drop (i + 3) bytes) ≡ start
+unfolding encode
+enc-next old o1 o2 o3 o4 bytes start i a b c x1 x2 x3 x4 so_far ea eb ec e1 s1 p1 e2 s2 p2 e3 s3 p3 e4 s4 p4 =
+    let rest : List ℕ = encode (drop (i + 3) bytes) in
+    let o : o4 ≡ old ++ [ x1, x2, x3, x4 ] =
+      pushed o3 o4 x4 p4 s4
+      ∙ ap (λ l. l ++ [ x4 ]) (pushed o2 o3 x3 p3 s3
+        ∙ ap (λ l. l ++ [ x3 ]) (pushed o1 o2 x2 p2 s2 ∙ ap (λ l. l ++ [ x2 ]) (pushed old o1 x1 p1 s1)))
+      ∙ grind (append_assoc) in
+      ap (λ l. l ++ rest) (o ∙ rw (e1, e2, e3, e4) refl)
+      ∙ append_assoc old [ chr (a / 4), chr (a % 4 * 16 + b / 16), chr (b % 16 * 4 + c / 64), chr (c % 64) ] rest
+      ∙ ap (λ l. old ++ encode l) (sym (three bytes i a b c ea eb ec))
+      ∙ so_far
+
+pub enc-two : (old o1 o2 o3 bytes start : List ℕ) (i a b x1 x2 x3 : ℕ) →
+    old ++ encode (drop i bytes) ≡ start → i + 2 ≡ length bytes →
+    get_elem? bytes i ≡ Some a → get_elem? bytes (i + 1) ≡ Some b →
+    x1 ≡ chr (a / 4) → x1 < 128 → o1 ≡ old ++ utf8 x1 →
+    x2 ≡ chr (a % 4 * 16 + b / 16) → x2 < 128 → o2 ≡ o1 ++ utf8 x2 →
+    x3 ≡ chr (b % 16 * 4) → x3 < 128 → o3 ≡ o2 ++ utf8 x3 → o3 ≡ start
+unfolding encode
+enc-two old o1 o2 o3 bytes start i a b x1 x2 x3 so_far n ea eb e1 s1 p1 e2 s2 p2 e3 s3 p3 =
+    let o : o3 ≡ old ++ [ x1, x2, x3 ] =
+      pushed o2 o3 x3 p3 s3
+      ∙ ap (λ l. l ++ [ x3 ]) (pushed o1 o2 x2 p2 s2 ∙ ap (λ l. l ++ [ x2 ]) (pushed old o1 x1 p1 s1))
+      ∙ grind (append_assoc) in
+      o ∙ rw (e1, e2, e3) refl ∙ ap (λ l. old ++ encode l) (sym (two-left bytes i a b n ea eb)) ∙ so_far
+
+pub enc-one : (old o1 o2 bytes start : List ℕ) (i a x1 x2 : ℕ) →
+    old ++ encode (drop i bytes) ≡ start → i + 1 ≡ length bytes → get_elem? bytes i ≡ Some a →
+    x1 ≡ chr (a / 4) → x1 < 128 → o1 ≡ old ++ utf8 x1 →
+    x2 ≡ chr (a % 4 * 16) → x2 < 128 → o2 ≡ o1 ++ utf8 x2 → o2 ≡ start
+unfolding encode
+enc-one old o1 o2 bytes start i a x1 x2 so_far n ea e1 s1 p1 e2 s2 p2 =
+    let o : o2 ≡ old ++ [ x1, x2 ] =
+      pushed o1 o2 x2 p2 s2 ∙ ap (λ l. l ++ [ x2 ]) (pushed old o1 x1 p1 s1) ∙ grind (append_assoc) in
+      o ∙ rw (e1, e2) refl ∙ ap (λ l. old ++ encode l) (sym (one-left bytes i a n ea)) ∙ so_far
+
+pub enc-none : (old bytes start : List ℕ) (i : ℕ) →
+    old ++ encode (drop i bytes) ≡ start → length bytes ≤ i → old ≡ start
+unfolding encode
+enc-none old bytes start i so_far n =
+    sym (append-nil old) ∙ ap (λ l. old ++ encode l) (sym (drop_of_length-le bytes n)) ∙ so_far
+
+-- ---- Decoding
+
+pub prepend-prepend : (d ys : List ℕ) (o : Option (List ℕ)) → prepend d (prepend ys o) ≡ prepend (d ++ ys) o
+prepend-prepend d ys (Some zs) = ap Some (sym (append_assoc d ys zs))
+prepend-prepend d ys None = refl
+
+pub is-valid : (c v : ℕ) → v ≡ value c → v < 64 → valid c ≡ true
+is-valid c v e small = let t : value c < 64 = rw (← e) small in grind
+
+pub not-valid : (c v : ℕ) → v ≡ value c → ¬ (v < 64) → valid c ≡ false
+not-valid c v e big = let t : ¬ (value c < 64) = rw (← e) big in grind
+
+pub cond-true : {A : Type 0} (t : Bool) (x y : A) → t ≡ true → cond t x y ≡ x
+cond-true t x y e = rw e refl
+
+pub cond-false : {A : Type 0} (t : Bool) (x y : A) → t ≡ false → cond t x y ≡ y
+cond-false t x y e = rw e refl
+
+pub four : (l : List ℕ) (i a b c e : ℕ) → get_elem? l i ≡ Some a → get_elem? l (i + 1) ≡ Some b →
+    get_elem? l (i + 2) ≡ Some c → get_elem? l (i + 3) ≡ Some e → drop i l ≡ a ∷ b ∷ c ∷ e ∷ drop (i + 4) l
+four l i a b c e ea eb ec ee =
+    let at4 : i + 3 + 1 ≡ i + 4 = omega in
+      three l i a b c ea eb ec
+      ∙ ap (λ r. a ∷ b ∷ c ∷ r) (drop_next l (i + 3) ee ∙ ap (λ k. e ∷ drop k l) at4)
+
+pub three-left : (l : List ℕ) (i a b c : ℕ) → i + 3 ≡ length l → get_elem? l i ≡ Some a →
+    get_elem? l (i + 1) ≡ Some b → get_elem? l (i + 2) ≡ Some c → drop i l ≡ a ∷ b ∷ c ∷ []
+three-left l i a b c n ea eb ec = three l i a b c ea eb ec ∙ ap (λ r. a ∷ b ∷ c ∷ r) (drop_of_length-le l (omega n))
+
+pub none-some : {P : Type 0} (o : Option (List ℕ)) (bytes : List ℕ) → o ≡ None → o ≡ Some bytes → P
+none-some o bytes n s = absurd cc
+
+pub done-yes : (start : Option (List ℕ)) (out0 o ys : List ℕ) → (start ≡ Some ys) × (o ≡ out0 ++ ys) →
+    (bytes : List ℕ) → start ≡ Some bytes → (true ≡ true) × (o ≡ out0 ++ bytes)
+done-yes start out0 o ys got bytes s =
+    let s0 : start ≡ Some ys = got.0 in let e : ys ≡ bytes = cc in (refl, got.1 ∙ ap (λ l. out0 ++ l) e)
+
+pub done-no : (start : Option (List ℕ)) (ys : List ℕ) → start ≡ Some ys → start ≡ None → true ≡ false
+done-no start ys s n = absurd cc
+
+pub dec-start : (out0 text : List ℕ) →
+    (out0 ≡ out0 ++ []) × (prepend [] (decode (drop 0 text)) ≡ decode text)
+dec-start out0 text = (sym (append-nil out0), go (decode text))
+  where
+    go : (o : Option (List ℕ)) → prepend [] o ≡ o
+    go (Some l) = refl
+    go None = refl
+
+pub dec-next : (out0 old o1 o2 o3 d text : List ℕ) (start : Option (List ℕ)) (i a b c e va vb vc vd : ℕ) →
+    old ≡ out0 ++ d → prepend d (decode (drop i text)) ≡ start →
+    get_elem? text i ≡ Some a → get_elem? text (i + 1) ≡ Some b → get_elem? text (i + 2) ≡ Some c →
+    get_elem? text (i + 3) ≡ Some e →
+    va ≡ value a → va ≤ 64 → vb ≡ value b → vb ≤ 64 → vc ≡ value c → vc ≤ 64 → vd ≡ value e → vd ≤ 64 →
+    va / 64 + vb / 64 + vc / 64 + vd / 64 ≡ 0 →
+    o1 ≡ old ++ [ va * 4 + vb / 16 ] → o2 ≡ o1 ++ [ vb % 16 * 16 + vc / 4 ] → o3 ≡ o2 ++ [ vc % 4 * 64 + vd ] →
+    (d2 : List ℕ) × (o3 ≡ out0 ++ d2) × (prepend d2 (decode (drop (i + 4) text)) ≡ start)
+unfolding decode
+dec-next out0 old o1 o2 o3 d text start i a b c e va vb vc vd is_old so_far ea eb ec ee
+    va_is va_le vb_is vb_le vc_is vc_le vd_is vd_le ok p1 p2 p3 =
+    let ys : List ℕ = [ va * 4 + vb / 16, vb % 16 * 16 + vc / 4, vc % 4 * 64 + vd ] in
+    let rest : Option (List ℕ) = decode (drop (i + 4) text) in
+    let all : valid a && valid b && valid c && valid e ≡ true = grind in
+    let same : [ value a * 4 + value b / 16, value b % 16 * 16 + value c / 4, value c % 4 * 64 + value e ] ≡ ys =
+      sym (rw (va_is, vb_is, vc_is, vd_is) refl) in
+    let step : decode (drop i text) ≡ prepend ys rest =
+      ap decode (four text i a b c e ea eb ec ee)
+      ∙ cond-true _ (prepend [ value a * 4 + value b / 16, value b % 16 * 16 + value c / 4, value c % 4 * 64 + value e ]
+          rest) None all
+      ∙ ap (λ l. prepend l rest) same in
+    let out : o3 ≡ out0 ++ (d ++ ys) =
+      p3 ∙ ap (λ l. l ++ [ vc % 4 * 64 + vd ]) (p2 ∙ ap (λ l. l ++ [ vb % 16 * 16 + vc / 4 ]) (p1 ∙ ap (λ l. l ++ [ va * 4 + vb / 16 ]) is_old))
+      ∙ grind (append_assoc) in
+      (d ++ ys, out, sym (prepend-prepend d ys rest) ∙ ap (prepend d) (sym step) ∙ so_far)
+
+pub dec-bad4 : (d text : List ℕ) (start : Option (List ℕ)) (i a b c e va vb vc vd : ℕ) →
+    prepend d (decode (drop i text)) ≡ start →
+    get_elem? text i ≡ Some a → get_elem? text (i + 1) ≡ Some b → get_elem? text (i + 2) ≡ Some c →
+    get_elem? text (i + 3) ≡ Some e →
+    va ≡ value a → va ≤ 64 → vb ≡ value b → vb ≤ 64 → vc ≡ value c → vc ≤ 64 → vd ≡ value e → vd ≤ 64 →
+    ¬ (va / 64 + vb / 64 + vc / 64 + vd / 64 ≡ 0) → start ≡ None
+unfolding decode
+dec-bad4 d text start i a b c e va vb vc vd so_far ea eb ec ee va_is va_le vb_is vb_le vc_is vc_le vd_is vd_le bad =
+    let all : valid a && valid b && valid c && valid e ≡ false = grind in
+      sym so_far ∙ ap (λ l. prepend d (decode l)) (four text i a b c e ea eb ec ee)
+      ∙ ap (prepend d) (cond-false _ _ None all)
+
+pub dec-end3 : (out0 old o1 o2 d text : List ℕ) (start : Option (List ℕ)) (i a b c va vb vc : ℕ) →
+    old ≡ out0 ++ d → prepend d (decode (drop i text)) ≡ start → i + 3 ≡ length text →
+    get_elem? text i ≡ Some a → get_elem? text (i + 1) ≡ Some b → get_elem? text (i + 2) ≡ Some c →
+    va ≡ value a → va ≤ 64 → vb ≡ value b → vb ≤ 64 → vc ≡ value c → vc ≤ 64 →
+    va / 64 + vb / 64 + vc / 64 + vc % 4 ≡ 0 →
+    o1 ≡ old ++ [ va * 4 + vb / 16 ] → o2 ≡ o1 ++ [ vb % 16 * 16 + vc / 4 ] →
+    (start ≡ Some (d ++ [ va * 4 + vb / 16, vb % 16 * 16 + vc / 4 ])) × (o2 ≡ out0 ++ (d ++ [ va * 4 + vb / 16, vb % 16 * 16 + vc / 4 ]))
+unfolding decode
+dec-end3 out0 old o1 o2 d text start i a b c va vb vc is_old so_far n ea eb ec va_is va_le vb_is vb_le vc_is vc_le ok p1 p2 =
+    let ys : List ℕ = [ va * 4 + vb / 16, vb % 16 * 16 + vc / 4 ] in
+    let all : valid a && valid b && valid c && eqb (value c % 4) 0 ≡ true = grind in
+    let same : [ value a * 4 + value b / 16, value b % 16 * 16 + value c / 4 ] ≡ ys =
+      sym (rw (va_is, vb_is, vc_is) refl) in
+    let step : decode (drop i text) ≡ Some ys =
+      ap decode (three-left text i a b c n ea eb ec)
+      ∙ cond-true _ (Some [ value a * 4 + value b / 16, value b % 16 * 16 + value c / 4 ]) None all
+      ∙ ap Some same in
+      (sym so_far ∙ ap (prepend d) step,
+        p2 ∙ ap (λ l. l ++ [ vb % 16 * 16 + vc / 4 ]) (p1 ∙ ap (λ l. l ++ [ va * 4 + vb / 16 ]) is_old) ∙ grind (append_assoc))
+
+pub dec-bad3 : (d text : List ℕ) (start : Option (List ℕ)) (i a b c va vb vc : ℕ) →
+    prepend d (decode (drop i text)) ≡ start → i + 3 ≡ length text →
+    get_elem? text i ≡ Some a → get_elem? text (i + 1) ≡ Some b → get_elem? text (i + 2) ≡ Some c →
+    va ≡ value a → va ≤ 64 → vb ≡ value b → vb ≤ 64 → vc ≡ value c → vc ≤ 64 →
+    ¬ (va / 64 + vb / 64 + vc / 64 + vc % 4 ≡ 0) → start ≡ None
+unfolding decode
+dec-bad3 d text start i a b c va vb vc so_far n ea eb ec va_is va_le vb_is vb_le vc_is vc_le bad =
+    let all : valid a && valid b && valid c && eqb (value c % 4) 0 ≡ false = grind in
+      sym so_far ∙ ap (λ l. prepend d (decode l)) (three-left text i a b c n ea eb ec)
+      ∙ ap (prepend d) (cond-false _ _ None all)
+
+pub dec-end2 : (out0 old o1 d text : List ℕ) (start : Option (List ℕ)) (i a b va vb : ℕ) →
+    old ≡ out0 ++ d → prepend d (decode (drop i text)) ≡ start → i + 2 ≡ length text →
+    get_elem? text i ≡ Some a → get_elem? text (i + 1) ≡ Some b →
+    va ≡ value a → va ≤ 64 → vb ≡ value b → vb ≤ 64 → va / 64 + vb / 64 + vb % 16 ≡ 0 →
+    o1 ≡ old ++ [ va * 4 + vb / 16 ] →
+    (start ≡ Some (d ++ [ va * 4 + vb / 16 ])) × (o1 ≡ out0 ++ (d ++ [ va * 4 + vb / 16 ]))
+unfolding decode
+dec-end2 out0 old o1 d text start i a b va vb is_old so_far n ea eb va_is va_le vb_is vb_le ok p1 =
+    let all : valid a && valid b && eqb (value b % 16) 0 ≡ true = grind in
+    let same : [ value a * 4 + value b / 16 ] ≡ [ va * 4 + vb / 16 ] = sym (rw (va_is, vb_is) refl) in
+    let step : decode (drop i text) ≡ Some [ va * 4 + vb / 16 ] =
+      ap decode (two-left text i a b n ea eb)
+      ∙ cond-true _ (Some [ value a * 4 + value b / 16 ]) None all
+      ∙ ap Some same in
+      (sym so_far ∙ ap (prepend d) step, p1 ∙ ap (λ l. l ++ [ va * 4 + vb / 16 ]) is_old ∙ grind (append_assoc))
+
+pub dec-bad2 : (d text : List ℕ) (start : Option (List ℕ)) (i a b va vb : ℕ) →
+    prepend d (decode (drop i text)) ≡ start → i + 2 ≡ length text →
+    get_elem? text i ≡ Some a → get_elem? text (i + 1) ≡ Some b →
+    va ≡ value a → va ≤ 64 → vb ≡ value b → vb ≤ 64 → ¬ (va / 64 + vb / 64 + vb % 16 ≡ 0) → start ≡ None
+unfolding decode
+dec-bad2 d text start i a b va vb so_far n ea eb va_is va_le vb_is vb_le bad =
+    let all : valid a && valid b && eqb (value b % 16) 0 ≡ false = grind in
+      sym so_far ∙ ap (λ l. prepend d (decode l)) (two-left text i a b n ea eb)
+      ∙ ap (prepend d) (cond-false _ _ None all)
+
+pub dec-lone : (d text : List ℕ) (start : Option (List ℕ)) (i : ℕ) →
+    prepend d (decode (drop i text)) ≡ start → i + 1 ≡ length text → i < length text → start ≡ None
+unfolding decode
+dec-lone d text start i so_far n lt = go (drop i text) refl
+  where
+    go : (l : List ℕ) → drop i text ≡ l → start ≡ None
+    go [] e = absurd (omega (ap length e, length-drop i text, n))
+    go (x ∷ []) e = sym so_far ∙ ap (λ l. prepend d (decode l)) e
+    go (x ∷ y ∷ r) e = absurd (omega (ap length e, length-drop i text, n))
+
+pub dec-end0 : (out0 old d text : List ℕ) (start : Option (List ℕ)) (i : ℕ) →
+    old ≡ out0 ++ d → prepend d (decode (drop i text)) ≡ start → length text ≤ i →
+    (start ≡ Some (d ++ [])) × (old ≡ out0 ++ (d ++ []))
+unfolding decode
+dec-end0 out0 old d text start i is_old so_far n =
+    (sym so_far ∙ ap (λ l. prepend d (decode l)) (drop_of_length-le text n), is_old ∙ ap (λ l. out0 ++ l) (sym (append-nil d)))
+
+pub encode-length : (xs : List ℕ) → length (encode xs) ≡ (4 * length xs + 2) / 3
+unfolding encode
+encode-length [] = refl
+encode-length (a ∷ []) = refl
+encode-length (a ∷ b ∷ []) = refl
+encode-length (a ∷ b ∷ c ∷ rest) = omega (encode-length rest)
+
+pub push-length : (old new : List ℕ) (c : ℕ) → new ≡ old ++ utf8 c → c < 128 → length new ≡ length old + 1
+push-length old new c is small = ap length (pushed old new c is small) ∙ grind (lengths)
+
+pub encoded-length : (old new bytes : List ℕ) → new ≡ old ++ encode bytes →
+    length new ≡ length old + (4 * length bytes + 2) / 3
+encoded-length old new bytes is = ap length is ∙ grind (lengths, encode-length bytes)

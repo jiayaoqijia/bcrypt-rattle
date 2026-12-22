@@ -1,0 +1,60 @@
+-- Copyright 2026 The sm3-rattle Authors
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Words as bytes, and writes into a buffer. From sm3-rattle.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bcrypt.specs.Blowfish use bytes_of
+from Rattle.bcrypt.specs.Internal use paste
+from native.List use drop, drop-drop, get_elem?, length, lengths, take, take_left
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+read-next : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ some x → take (suc i) l ≡ take i l ++ [ x ]
+read-next [] i x is = absurd cc
+read-next (y ∷ l) zero x is = cc
+read-next (y ∷ l) (suc i) x is = ap (λ rest. y ∷ rest) (read-next l i x is)
+
+pub bytes_of-append : (xs ys : List ℕ) → bytes_of (xs ++ ys) ≡ bytes_of xs ++ bytes_of ys
+unfolding bytes_of
+bytes_of-append [] ys = refl
+bytes_of-append (x ∷ xs) ys =
+    ap (λ l. x / 2 ^ 24 % 256 ∷ x / 2 ^ 16 % 256 ∷ x / 2 ^ 8 % 256 ∷ x % 256 ∷ l) (bytes_of-append xs ys)
+
+pub paste-front : (at : ℕ) (old new : List ℕ) → at ≤ length old →
+    take (at + length new) (paste at old new) ≡ take at old ++ new
+paste-front at old new fits =
+    let size : length (take at old ++ new) ≡ at + length new = grind (lengths) in
+      ap (take (at + length new)) (sym (append_assoc (take at old) new (drop (at + length new) old)))
+      ∙ ap (λ n. take n ((take at old ++ new) ++ drop (at + length new) old)) (sym size)
+      ∙ take_left (take at old ++ new) (drop (at + length new) old)
+
+-- What two splits and a copy leave of a buffer.
+pub put-is : (old source new a a2 b b2 c2 d d2 : List ℕ) (at size : ℕ) → size ≡ length source →
+    a ≡ take at old → b ≡ drop at old → new ≡ a2 ++ b2 → a2 ≡ a → d ≡ drop size b → b2 ≡ c2 ++ d2 →
+    c2 ≡ source → d2 ≡ d → new ≡ paste at old source
+put-is old source new a a2 b b2 c2 d d2 at size is_size is_a is_b is_new is_a2 is_d is_b2 is_c2 is_d2 =
+    let rest : drop size b ≡ drop (at + length source) old =
+      ap (drop size) is_b ∙ drop-drop size at old ∙ ap (λ n. drop (at + n) old) is_size in cc
+
+pub bytes-next : (md hash : List ℕ) (i w : ℕ)
+    → 4 * i + 4 ≤ length md
+    → get_elem? hash i ≡ some w
+    → take (4 * i) md ≡ bytes_of (take i hash)
+    → take (4 * (i + 1)) (paste (4 * i) md [ w / 2 ^ 24 % 256, w / 2 ^ 16 % 256, w / 2 ^ 8 % 256, w / 2 ^ 0 % 256 ])
+      ≡ bytes_of (take (i + 1) hash)
+unfolding bytes_of
+bytes-next md hash i w fits is so_far =
+    let new : List ℕ = [ w / 2 ^ 24 % 256, w / 2 ^ 16 % 256, w / 2 ^ 8 % 256, w / 2 ^ 0 % 256 ] in
+    let at : 4 * (i + 1) ≡ 4 * i + 4 = omega in
+    let next : i + 1 ≡ suc i = omega in
+    let low : w / 2 ^ 0 % 256 ≡ w % 256 = omega in
+      ap (λ n. take n (paste (4 * i) md new)) at
+      ∙ paste-front (4 * i) md new omega
+      ∙ ap (λ l. l ++ new) so_far
+      ∙ ap (λ b. bytes_of (take i hash) ++ [ w / 2 ^ 24 % 256, w / 2 ^ 16 % 256, w / 2 ^ 8 % 256, b ]) low
+      ∙ sym (bytes_of-append (take i hash) [ w ])
+      ∙ ap bytes_of (sym (read-next hash i w is))
+      ∙ ap (λ n. bytes_of (take n hash)) (sym next)

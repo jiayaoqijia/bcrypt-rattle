@@ -1,0 +1,108 @@
+// Copyright 2026 The bcrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The radix-64 code of bcrypt: the alphabet ./A-Za-z0-9, without padding. A character is computed from its 6 bits
+//! and back, without a table.
+
+/// The character of 6 bits
+#[inline(always)]
+fn chr(v: u8) -> char
+    requires { v < 64 }
+    ensures { result ≡ specs.chr v }
+    ensures small { result < 128 }
+{
+    let c = if v < 2 {
+        v + 46
+    } else if v < 28 {
+        v + 63
+    } else if v < 54 {
+        v + 69
+    } else {
+        v - 6
+    };
+    c as char
+}
+
+/// Writes the code of `bytes` at the end of `out`.
+pub(crate) fn encode(out: &mut String, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.encode bytes.now }
+{
+    let n = bytes.len();
+    let mut i = 0;
+    while i + 3 <= n {
+        let (a, b, c) = (bytes[i], bytes[i + 1], bytes[i + 2]);
+        out.push(chr(a / 4));
+        out.push(chr(a % 4 * 16 + b / 16));
+        out.push(chr(b % 16 * 4 + c / 64));
+        out.push(chr(c % 64));
+        i += 3;
+    }
+    if i + 2 == n {
+        let (a, b) = (bytes[i], bytes[i + 1]);
+        out.push(chr(a / 4));
+        out.push(chr(a % 4 * 16 + b / 16));
+        out.push(chr(b % 16 * 4));
+    } else if i + 1 == n {
+        let a = bytes[i];
+        out.push(chr(a / 4));
+        out.push(chr(a % 4 * 16));
+    }
+}
+
+/// The 6 bits of a character, or 64 if it isn't in the alphabet
+#[inline(always)]
+fn value(c: u8) -> u8
+    ensures { result ≡ specs.value c }
+    ensures small { result ≤ 64 }
+{
+    if c == b'.' {
+        0
+    } else if c == b'/' {
+        1
+    } else if b'A' <= c && c <= b'Z' {
+        c - 63
+    } else if b'a' <= c && c <= b'z' {
+        c - 69
+    } else if b'0' <= c && c <= b'9' {
+        c + 6
+    } else {
+        64
+    }
+}
+
+/// Decodes `text` to the end of `out`. It gives false if the text isn't a code. Each value is at most 64, which marks
+/// a character outside the alphabet, so a sum of the values divided by 64 is zero only if every character is in it.
+pub(crate) fn decode(text: &[u8], out: &mut Vec<u8>) -> bool
+    ensures yes { (bytes : List ℕ) → specs.decode text.now ≡ Some bytes → (result ≡ true) × (out.new ≡ out.old ++ bytes) }
+    ensures no { specs.decode text.now ≡ None → result ≡ false }
+{
+    let n = text.len();
+    let mut i = 0;
+    while i + 4 <= n {
+        let (a, b, c, d) = (value(text[i]), value(text[i + 1]), value(text[i + 2]), value(text[i + 3]));
+        if a / 64 + b / 64 + c / 64 + d / 64 != 0 {
+            return false;
+        }
+        out.push(a * 4 + b / 16);
+        out.push(b % 16 * 16 + c / 4);
+        out.push(c % 4 * 64 + d);
+        i += 4;
+    }
+    if i + 3 == n {
+        let (a, b, c) = (value(text[i]), value(text[i + 1]), value(text[i + 2]));
+        if a / 64 + b / 64 + c / 64 + c % 4 != 0 {
+            return false;
+        }
+        out.push(a * 4 + b / 16);
+        out.push(b % 16 * 16 + c / 4);
+    } else if i + 2 == n {
+        let (a, b) = (value(text[i]), value(text[i + 1]));
+        if a / 64 + b / 64 + b % 16 != 0 {
+            return false;
+        }
+        out.push(a * 4 + b / 16);
+    } else if i + 1 == n {
+        return false;
+    }
+    true
+}

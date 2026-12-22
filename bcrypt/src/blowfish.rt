@@ -1,0 +1,159 @@
+// Copyright 2026 The bcrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Blowfish and the key schedule of bcrypt, EksBlowfishSetup. The state is one array: P_1 to P_18, and then the four
+//! S-boxes, as in `specs/Blowfish.antt`.
+
+use crate::pi::PI;
+
+/// F(x) = ((S_1[a] + S_2[b]) xor S_3[c]) + S_4[d]
+#[inline(always)]
+fn f(s: &[u32; 1042], x: u32) -> u32
+    ensures { result ≡ specs.f s.now x }
+{
+    let a = s[18 + (x >> 24) as usize];
+    let b = s[274 + ((x >> 16) % 256) as usize];
+    let c = s[530 + ((x >> 8) % 256) as usize];
+    let d = s[786 + (x % 256) as usize];
+    (a.wrapping_add(b) ^ c).wrapping_add(d)
+}
+
+/// Encrypts one block of two words: 16 rounds, two in each turn of the loop, so that the halves never change places.
+#[inline]
+pub(crate) fn encrypt(s: &[u32; 1042], block: [u32; 2]) -> [u32; 2]
+    ensures { result ≡ specs.encrypt s.now block }
+{
+    let mut l = block[0];
+    let mut r = block[1];
+    for i in 0..8 {
+        l ^= s[2 * i];
+        r ^= f(s, l);
+        r ^= s[2 * i + 1];
+        l ^= f(s, r);
+    }
+    l ^= s[16];
+    r ^= s[17];
+    [r, l]
+}
+
+/// Word `i` of the bytes of `key`, over and over, with the highest byte first
+#[inline]
+fn stream_word(key: &[u8], i: usize) -> u32
+    requires { 0 < length key.now }
+    requires { i < 1042 }
+    ensures { result ≡ specs.stream_word key.now i }
+{
+    let n = key.len();
+    u32::from_be_bytes([key[(4 * i) % n], key[(4 * i + 1) % n], key[(4 * i + 2) % n], key[(4 * i + 3) % n]])
+}
+
+/// P_(i+1) = P_(i+1) xor word i of the key, for P_1 to P_18
+fn xor_key(s: &mut [u32; 1042], key: &[u8])
+    requires { 0 < length key.now }
+    ensures { s.new ≡ specs.xor_key s.old key.now 18 }
+{
+    for i in 0..18 {
+        s[i] ^= stream_word(key, i);
+    }
+}
+
+/// The chain of 521 blocks that replaces the whole state, with the salt
+fn fill_salted(s: &mut [u32; 1042], salt: &[u8; 16])
+    ensures { s.new ≡ (specs.fill (specs.stream_word salt.now) s.old 521).0 }
+{
+    let mut l = 0;
+    let mut r = 0;
+    for k in 0..521 {
+        let block = encrypt(s, [l ^ stream_word(salt, 2 * k), r ^ stream_word(salt, 2 * k + 1)]);
+        l = block[0];
+        r = block[1];
+        s[2 * k] = l;
+        s[2 * k + 1] = r;
+    }
+}
+
+/// The same without a salt
+fn fill(s: &mut [u32; 1042])
+    ensures { s.new ≡ (specs.fill specs.no_salt s.old 521).0 }
+{
+    let mut l = 0;
+    let mut r = 0;
+    for k in 0..521 {
+        let block = encrypt(s, [l, r]);
+        l = block[0];
+        r = block[1];
+        s[2 * k] = l;
+        s[2 * k + 1] = r;
+    }
+}
+
+/// EksBlowfishSetup(cost, salt, key): 2^cost rounds of the key schedule
+pub(crate) fn setup(cost: u32, salt: &[u8; 16], key: &[u8]) -> [u32; 1042]
+    requires { cost < 32 }
+    requires { 0 < length key.now }
+    ensures { result ≡ specs.setup cost salt.now key.now }
+{
+    let mut s = PI;
+    xor_key(&mut s, key);
+    fill_salted(&mut s, salt);
+    let rounds: u64 = 1 << cost;
+    let mut n: u64 = 0;
+    while n < rounds {
+        xor_key(&mut s, key);
+        fill(&mut s);
+        xor_key(&mut s, salt);
+        fill(&mut s);
+        n += 1;
+    }
+    s
+}
+
+/// Writes `source` into `target` from `at` on.
+#[inline(always)]
+pub(crate) fn put(target: &mut [u8], at: usize, source: &[u8])
+    requires { at + length source.now ≤ length target.old }
+    ensures { target.new ≡ specs.paste at target.old source.now }
+{
+    target.split_at_mut(at).1.split_at_mut(source.len()).0.copy_from_slice(source);
+}
+
+/// Six words as bytes, the highest byte of each first
+fn bytes_of(h: &[u32; 6]) -> [u8; 24]
+    ensures { result ≡ specs.bytes_of h.now }
+{
+    let mut out = [0; 24];
+    let mut i = 0;
+    while i < 6 {
+        put(&mut out, 4 * i, &h[i].to_be_bytes());
+        i += 1;
+    }
+    out
+}
+
+/// A block encrypted 64 times
+fn encrypt_64(s: &[u32; 1042], block: [u32; 2]) -> [u32; 2]
+    ensures { result ≡ specs.encrypt_times s.now 64 block }
+{
+    let mut b = block;
+    for i in 0..64usize {
+        b = encrypt(s, b);
+    }
+    b
+}
+
+/// bcrypt(cost, salt, key) of Provos and Mazières: "OrpheanBeholderScryDoubt", encrypted 64 times with the state of
+/// the key schedule. Its 24 bytes have the highest byte of each word first. A hash keeps only 23 of them.
+///
+/// The key has 1 to 72 bytes, and the cost is below 32, or else the Rust crate panics. Here a caller has to show it.
+pub fn bcrypt(cost: u32, salt: [u8; 16], password: &[u8]) -> [u8; 24]
+    requires { cost < 32 }
+    requires { 0 < length password.now }
+    requires { length password.now ≤ 72 }
+    ensures { result ≡ specs.bcrypt cost salt password.now }
+{
+    let s = setup(cost, &salt, password);
+    let a = encrypt_64(&s, [0x4f727068, 0x65616e42]);
+    let b = encrypt_64(&s, [0x65686f6c, 0x64657253]);
+    let c = encrypt_64(&s, [0x63727944, 0x6f756274]);
+    bytes_of(&[a[0], a[1], b[0], b[1], c[0], c[1]])
+}

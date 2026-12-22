@@ -1,0 +1,15 @@
+{
+  "name": "bcrypt-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use bcrypt-rattle, the password hash bcrypt (the crate bcrypt 0.19.3) with proofs, for Rattle: hash and check passwords and read $2b$ hashes.",
+  "plugins": [
+    {
+      "name": "bcrypt-rattle",
+      "source": "./",
+      "description": "Use bcrypt-rattle, the password hash bcrypt (the crate bcrypt 0.19.3) with proofs, for Rattle: hash and check passwords and read $2b$ hashes."
+    }
+  ]
+}

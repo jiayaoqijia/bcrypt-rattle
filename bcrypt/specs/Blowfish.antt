@@ -1,0 +1,109 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Blowfish, as Bruce Schneier defined it in "Description of a New Variable-Length Key, 64-Bit Block Cipher (Blowfish)",
+-- 1993, and its expensive key schedule EksBlowfish, from Niels Provos and David Mazières, "A Future-Adaptable Password
+-- Scheme", USENIX 1999, section 4.
+--
+-- The state of Blowfish is one list of 1042 words: P_1 to P_18 at 0 to 17, then S_1, S_2, S_3 and S_4 of 256 words
+-- each. A word is a number below 2 ^ 32, and a block is a list of two words, the left half first.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.List use get_or, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.bcrypt.specs.Pi use pi
+
+abbrev pub add : ℕ → ℕ → ℕ
+add x y = (x + y) % 2 ^ 32
+
+abbrev pub at : (state : List ℕ) (i : ℕ) → ℕ
+at state i = get_or state i 0
+
+-- F(x) = ((S_1[a] + S_2[b]) xor S_3[c]) + S_4[d], where a, b, c and d are the bytes of x, the highest first.
+unfoldable pub f : (state : List ℕ) (x : ℕ) → ℕ
+f state x =
+  add (bit_xor (add (at state (18 + x / 2 ^ 24)) (at state (274 + x / 2 ^ 16 % 256))) (at state (530 + x / 2 ^ 8 % 256)))
+      (at state (786 + x % 256))
+
+-- One round i, with the swap after it: xL = xL xor P_i, xR = F(xL) xor xR, and then the halves change places.
+unfoldable pub round : (state : List ℕ) (i : ℕ) → List ℕ → List ℕ
+round state i (l ∷ r ∷ []) = [ bit_xor (f state (bit_xor l (at state i))) r, bit_xor l (at state i) ]
+round _ _ block = block
+
+-- The first n rounds
+unfoldable pub rounds : (state : List ℕ) (n : ℕ) → List ℕ → List ℕ
+rounds _ zero block = block
+rounds state (suc i) block = round state i (rounds state i block)
+
+-- After 16 rounds the last swap is undone, and xR = xR xor P_17, xL = xL xor P_18.
+unfoldable pub finish : (state : List ℕ) → List ℕ → List ℕ
+finish state (l ∷ r ∷ []) = [ bit_xor r (at state 17), bit_xor l (at state 16) ]
+finish _ block = block
+
+abbrev pub encrypt : (state : List ℕ) (block : List ℕ) → List ℕ
+encrypt state block = finish state (rounds state 16 block)
+
+-- ---- The key schedule
+
+-- The bytes of a key, over and over, read four at a time with the highest byte first: word i of that stream.
+abbrev pub byte_of : (bytes : List ℕ) (n : ℕ) → ℕ
+byte_of bytes n = get_or bytes (n % length bytes) 0
+
+unfoldable pub stream_word : (bytes : List ℕ) (i : ℕ) → ℕ
+stream_word bytes i =
+  byte_of bytes (4 * i) * 2 ^ 24 + byte_of bytes (4 * i + 1) * 2 ^ 16 + byte_of bytes (4 * i + 2) * 2 ^ 8
+    + byte_of bytes (4 * i + 3)
+
+-- P_(i+1) = P_(i+1) xor word i of the key, for the first n of P_1 to P_18
+unfoldable pub xor_key : (state key : List ℕ) (n : ℕ) → List ℕ
+xor_key state _ zero = state
+xor_key state key (suc i) = set (xor_key state key i) i (bit_xor (at (xor_key state key i) i) (stream_word key i))
+
+-- The next block of the chain: the last one, xor two words of the salt, encrypted with the state as it is now.
+abbrev pub next : (salt : ℕ → ℕ) (k : ℕ) (state last : List ℕ) → List ℕ
+next salt k state last = encrypt state [ bit_xor (at last 0) (salt (2 * k)), bit_xor (at last 1) (salt (2 * k + 1)) ]
+
+-- The first k blocks of the chain replace words 0 to 2k - 1 of the state, two at a time. The pair is the state and
+-- the last block.
+unfoldable pub fill : (salt : ℕ → ℕ) (state : List ℕ) (k : ℕ) → List ℕ × List ℕ
+fill _ state zero = (state, [ 0, 0 ])
+fill salt state (suc k) =
+  let before = fill salt state k in
+  let block = next salt k before.0 before.1 in
+  (set (set before.0 (2 * k) (at block 0)) (2 * k + 1) (at block 1), block)
+
+-- ExpandKey(state, salt, key) of the paper. Its salt is a stream of words, all 0 for the plain one.
+abbrev pub expand : (state key : List ℕ) (salt : ℕ → ℕ) → List ℕ
+expand state key salt = (fill salt (xor_key state key 18) 521).0
+
+abbrev pub no_salt : ℕ → ℕ
+no_salt _ = 0
+
+-- `repeat n g x` applies g n times.
+unfoldable pub repeat : (n : ℕ) (g : List ℕ → List ℕ) (x : List ℕ) → List ℕ
+repeat zero _ x = x
+repeat (suc n) g x = g (repeat n g x)
+
+-- EksBlowfishSetup(cost, salt, key)
+abbrev pub setup : (cost : ℕ) (salt key : List ℕ) → List ℕ
+setup cost salt key =
+  repeat (2 ^ cost) (λ state. expand (expand state key no_salt) salt no_salt) (expand pi key (stream_word salt))
+
+-- ---- bcrypt(cost, salt, key) of section 4: "OrpheanBeholderScryDoubt", encrypted 64 times, block by block
+
+unfoldable pub encrypt_times : (state : List ℕ) (n : ℕ) → List ℕ → List ℕ
+encrypt_times _ zero block = block
+encrypt_times state (suc n) block = encrypt state (encrypt_times state n block)
+
+unfoldable pub bytes_of : List ℕ → List ℕ
+bytes_of [] = []
+bytes_of (w ∷ ws) = w / 2 ^ 24 % 256 ∷ w / 2 ^ 16 % 256 ∷ w / 2 ^ 8 % 256 ∷ w % 256 ∷ bytes_of ws
+
+abbrev pub bcrypt_with : (state : List ℕ) → List ℕ
+bcrypt_with state =
+  bytes_of (encrypt_times state 64 [ 0x4f727068, 0x65616e42 ] ++ encrypt_times state 64 [ 0x65686f6c, 0x64657253 ]
+    ++ encrypt_times state 64 [ 0x63727944, 0x6f756274 ])
+
+-- The 24 bytes of bcrypt. A hash keeps only the first 23.
+abbrev pub bcrypt : (cost : ℕ) (salt key : List ℕ) → List ℕ
+bcrypt cost salt key = bcrypt_with (setup cost salt key)

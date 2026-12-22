@@ -1,0 +1,262 @@
+// Copyright 2026 The bcrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Hashing a password into the parts of a hash, reading a hash as text, and checking a password against it.
+
+use crate::blowfish::{bcrypt, put};
+use crate::radix;
+use crate::{BcryptError, BcryptResult, HashParts};
+
+/// The salt for `hash`: 16 bytes from the system's random source. This is the one part that is only tested.
+#[unconfined]
+#[partial]
+fn random_salt() -> Result<[u8; 16], BcryptError> {
+    let mut s = [0u8; 16];
+    if std::os::linux::getrandom(&mut s, 0) == 16 {
+        Ok(s)
+    } else {
+        Err(BcryptError::Rand)
+    }
+}
+
+/// Hashes a password with this cost and salt. The key is the password with a zero byte after it, cut at 72 bytes.
+fn hash_password(password: &[u8], cost: u32, salt: [u8; 16], strict: bool) -> BcryptResult<HashParts>
+    ensures { result ≡ specs.hash_result password.now cost salt strict }
+{
+    if cost < 4 || cost > 31 {
+        return Err(BcryptError::CostNotAllowed(cost));
+    }
+    let n = password.len();
+    if strict && n >= 72 {
+        return Err(BcryptError::Truncation(n + 1));
+    }
+    let copy_len = if n < 72 { n } else { 72 };
+    let mut pass = [0u8; 72];
+    put(&mut pass, 0, password.split_at(copy_len).0);
+    let used = if copy_len < 72 { copy_len + 1 } else { 72 };
+    let out = bcrypt(cost, salt, pass.split_at(used).0);
+    let mut hash = [0u8; 23];
+    hash.copy_from_slice(out.split_at(23).0);
+    Ok(HashParts { cost, salt, hash })
+}
+
+/// Whether every byte is below 128
+fn ascii(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all_ascii bytes.now }
+{
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] >= 128 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The cost written as two characters, as Rust's `u32::from_str` reads them
+fn cost_of(a: u8, b: u8) -> Option<u32>
+    ensures { result ≡ specs.cost_of a b }
+{
+    if b'0' <= b && b <= b'9' {
+        if b'0' <= a && a <= b'9' {
+            Some((a - b'0') as u32 * 10 + (b - b'0') as u32)
+        } else if a == b'+' {
+            Some((b - b'0') as u32)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// The bytes that a piece of text decodes to, if it decodes to `N` of them
+fn decode_to<const N: usize>(text: &[u8]) -> Option<[u8; N]>
+    ensures fits { (bytes : List ℕ) → specs.decode text.now ≡ Some bytes → length bytes ≡ N → result ≡ Some bytes }
+    ensures fails { specs.decode text.now ≡ None → result ≡ None }
+    ensures wrong { (bytes : List ℕ) → specs.decode text.now ≡ Some bytes → ¬ (length bytes ≡ N) → result ≡ None }
+{
+    let mut v = Vec::new();
+    if !radix::decode(text, &mut v) || v.len() != N {
+        return None;
+    }
+    let mut out = [0u8; N];
+    out.copy_from_slice(&v);
+    Some(out)
+}
+
+/// Whether the text looks like a hash: 60 ASCII characters, with $ at 0, 3 and 6 and a version at 1 and 2
+fn shape(hash: &[u8]) -> bool
+    ensures { result ≡ specs.shape hash.now }
+{
+    if hash.len() != 60 {
+        return false;
+    }
+    let v = hash[2];
+    ascii(hash) && hash[0] == b'$' && hash[3] == b'$' && hash[6] == b'$'
+        && hash[1] == b'2' && (v == b'a' || v == b'b' || v == b'x' || v == b'y')
+}
+
+/// Why a text is not in the shape of a hash, in the words of the Rust crate
+fn shape_error(hash: &[u8]) -> &'static str {
+    if hash.len() != 60 || !ascii(hash) {
+        "the hash format is malformed; expected 60 ASCII bytes"
+    } else if hash[0] != b'$' || hash[3] != b'$' || hash[6] != b'$' {
+        "the hash format is malformed"
+    } else {
+        "the hash prefix is not a bcrypt prefix"
+    }
+}
+
+/// The parts of a hash. Any text that isn't one gives `InvalidHash`.
+pub(crate) fn split_hash(hash: &[u8]) -> BcryptResult<HashParts>
+    ensures parsed { (p : specs.Parts) → specs.parse hash.now ≡ Some p → result ≡ Ok p }
+    ensures refused { specs.parse hash.now ≡ None → specs.is_invalid result ≡ true }
+{
+    if !shape(hash) {
+        return Err(BcryptError::InvalidHash(shape_error(hash)));
+    }
+    let cost = cost_of(hash[4], hash[5]);
+    let salt = decode_to::<16>(hash.split_at(29).0.split_at(7).1);
+    let digest = decode_to::<23>(hash.split_at(29).1);
+    match (cost, salt, digest) {
+        (Some(cost), Some(salt), Some(hash)) => Ok(HashParts { cost, salt, hash }),
+        (None, _, _) => Err(BcryptError::InvalidHash("the cost value is not a number")),
+        (_, None, _) => Err(BcryptError::InvalidHash("the salt part is not valid base64")),
+        (_, _, None) => Err(BcryptError::InvalidHash("the hash part is not valid base64")),
+    }
+}
+
+/// Whether two digests are the same. It reads every byte, whatever the first difference.
+fn same(a: &[u8; 23], b: &[u8; 23]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut d = 0u8;
+    for i in 0..23 {
+        d |= a[i] ^ b[i];
+    }
+    d == 0
+}
+
+fn verify_with(password: &[u8], hash: &str, strict: bool) -> BcryptResult<bool>
+    ensures checked {
+        (p : specs.Parts) → specs.parse hash.now ≡ Some p →
+          result ≡ specs.check p (specs.hash_result password.now p.cost p.salt strict)
+    }
+    ensures refused { specs.parse hash.now ≡ None → specs.is_invalid result ≡ true }
+{
+    let parts = split_hash(hash.as_bytes())?;
+    let made = hash_password(password, parts.cost, parts.salt, strict)?;
+    Ok(same(&parts.hash, &made.hash))
+}
+
+/// Hashes a password with a random salt, and gives the text of the hash with the prefix $2b$.
+#[unconfined]
+#[partial]
+pub fn hash(password: &[u8], cost: u32) -> BcryptResult<String> {
+    Ok(hash_with_result(password, cost)?.format_for_version(crate::Version::TwoB))
+}
+
+/// As `hash`, but a password of 72 bytes or more is refused.
+#[unconfined]
+#[partial]
+pub fn non_truncating_hash(password: &[u8], cost: u32) -> BcryptResult<String> {
+    Ok(non_truncating_hash_with_result(password, cost)?.format_for_version(crate::Version::TwoB))
+}
+
+/// As `hash`, as 60 bytes.
+#[unconfined]
+#[partial]
+pub fn hash_bytes(password: &[u8], cost: u32) -> BcryptResult<[u8; 60]> {
+    Ok(text_bytes(&hash_with_result(password, cost)?.format_for_version(crate::Version::TwoB)))
+}
+
+/// As `non_truncating_hash`, as 60 bytes.
+#[unconfined]
+#[partial]
+pub fn non_truncating_hash_bytes(password: &[u8], cost: u32) -> BcryptResult<[u8; 60]> {
+    Ok(text_bytes(&non_truncating_hash_with_result(password, cost)?.format_for_version(crate::Version::TwoB)))
+}
+
+/// Hashes a password with a random salt.
+#[unconfined]
+#[partial]
+pub fn hash_with_result(password: &[u8], cost: u32) -> BcryptResult<HashParts> {
+    hash_password(password, cost, random_salt()?, false)
+}
+
+/// As `hash_with_result`, but a password of 72 bytes or more is refused.
+#[unconfined]
+#[partial]
+pub fn non_truncating_hash_with_result(password: &[u8], cost: u32) -> BcryptResult<HashParts> {
+    hash_password(password, cost, random_salt()?, true)
+}
+
+/// Hashes a password with this salt.
+pub fn hash_with_salt(password: &[u8], cost: u32, salt: [u8; 16]) -> BcryptResult<HashParts>
+    ensures { result ≡ specs.hash_result password.now cost salt false }
+{
+    hash_password(password, cost, salt, false)
+}
+
+/// As `hash_with_salt`, but a password of 72 bytes or more is refused.
+pub fn non_truncating_hash_with_salt(password: &[u8], cost: u32, salt: [u8; 16]) -> BcryptResult<HashParts>
+    ensures { result ≡ specs.hash_result password.now cost salt true }
+{
+    hash_password(password, cost, salt, true)
+}
+
+/// The 60 bytes of a text that has them
+fn text_bytes(text: &str) -> [u8; 60]
+    requires { length text.now ≡ 60 }
+    ensures { result ≡ text.now }
+{
+    let mut out = [0u8; 60];
+    out.copy_from_slice(text.as_bytes());
+    out
+}
+
+/// Hashes a password with this salt, and gives the 60 bytes of its text with the prefix $2b$.
+pub fn hash_with_salt_bytes(password: &[u8], cost: u32, salt: [u8; 16]) -> BcryptResult<[u8; 60]>
+    ensures {
+        (p : specs.Parts) → specs.hash_result password.now cost salt false ≡ Ok p →
+          result ≡ Ok (specs.format types.TwoB p)
+    }
+{
+    let p = hash_password(password, cost, salt, false)?;
+    Ok(text_bytes(&p.format_for_version(crate::Version::TwoB)))
+}
+
+/// As `hash_with_salt_bytes`, but a password of 72 bytes or more is refused.
+pub fn non_truncating_hash_with_salt_bytes(password: &[u8], cost: u32, salt: [u8; 16]) -> BcryptResult<[u8; 60]>
+    ensures {
+        (p : specs.Parts) → specs.hash_result password.now cost salt true ≡ Ok p →
+          result ≡ Ok (specs.format types.TwoB p)
+    }
+{
+    let p = hash_password(password, cost, salt, true)?;
+    Ok(text_bytes(&p.format_for_version(crate::Version::TwoB)))
+}
+
+/// Whether the password gives this hash. The cost and the salt are read from the hash.
+pub fn verify(password: &[u8], hash: &str) -> BcryptResult<bool>
+    ensures checked {
+        (p : specs.Parts) → specs.parse hash.now ≡ Some p →
+          result ≡ specs.check p (specs.hash_result password.now p.cost p.salt false)
+    }
+    ensures refused { specs.parse hash.now ≡ None → specs.is_invalid result ≡ true }
+{
+    verify_with(password, hash, false)
+}
+
+/// As `verify`, but a password of 72 bytes or more is refused.
+pub fn non_truncating_verify(password: &[u8], hash: &str) -> BcryptResult<bool>
+    ensures checked {
+        (p : specs.Parts) → specs.parse hash.now ≡ Some p →
+          result ≡ specs.check p (specs.hash_result password.now p.cost p.salt true)
+    }
+    ensures refused { specs.parse hash.now ≡ None → specs.is_invalid result ≡ true }
+{
+    verify_with(password, hash, true)
+}

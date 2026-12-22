@@ -1,0 +1,25 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The key of a password: the password and a zero byte, cut at 72 bytes.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.bcrypt.specs.Hash use key_of
+from Rattle.bcrypt.specs.Internal use paste
+from native.List use elements, ext_get_or, get_or, length, lengths, replicate, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub key-short : (p pass : List ℕ) (n u : ℕ) → n ≡ length p → n < 72 → u ≡ n + 1 →
+    pass ≡ paste 0 (replicate 72 0) (take n p) → take u pass ≡ key_of p
+key-short p pass n u is_n short is_u is_pass =
+    let size : length pass ≡ 72 = ap length is_pass ∙ grind (lengths) in
+      ext_get_or 0 (take u pass) (key_of p) (grind (lengths))
+        (λ i lt. grind (elements, lengths, ap (λ l. get_or l i 0) is_pass))
+
+pub key-long : (p pass : List ℕ) (n u : ℕ) → n ≡ 72 → 72 ≤ length p → u ≡ 72 →
+    pass ≡ paste 0 (replicate 72 0) (take n p) → take u pass ≡ key_of p
+key-long p pass n u is_n long is_u is_pass =
+    let size : length pass ≡ 72 = ap length is_pass ∙ grind (lengths) in
+      ext_get_or 0 (take u pass) (key_of p) (grind (lengths))
+        (λ i lt. grind (elements, lengths, ap (λ l. get_or l i 0) is_pass))

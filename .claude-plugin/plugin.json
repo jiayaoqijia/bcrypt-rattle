@@ -1,0 +1,12 @@
+{
+  "name": "bcrypt-rattle",
+  "version": "0.1.0",
+  "description": "Use bcrypt-rattle, the password hash bcrypt (the crate bcrypt 0.19.3) with proofs, for Rattle: hash and check passwords and read $2b$ hashes.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/bcrypt-rattle",
+  "repository": "https://github.com/jiayaoqijia/bcrypt-rattle"
+}

@@ -1,0 +1,91 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.bcrypt.crate.given use
+    blowfish-encrypt-given, blowfish-xor_key-given, blowfish-fill_salted-given, blowfish-fill-given,
+    blowfish-setup-given, blowfish-encrypt_64-given, blowfish-bytes_of-given,
+    radix-encode-given, radix-decode-given, hash-ascii-given, hash-same-given
+use Rattle.bcrypt.specs.Blowfish as bf
+from Rattle.bcrypt.specs.Pi use pi
+from native.List use drop, length, take
+from RattleGenerated.Prelude use Bool, Some, eqb, ◌++◌
+use Rattle.bcrypt.specs.Hash as h
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub blowfish-encrypt {𝓁} : blowfish-encrypt-given {𝓁, _}
+blowfish-encrypt = record {
+  loop-i = λ now. bf.rounds now.s.now (2 * now.i) now.block ≡ [ now.l, now.r ];
+}
+
+abbrev pub blowfish-xor_key {𝓁} : blowfish-xor_key-given {𝓁, _}
+blowfish-xor_key = record {
+  loop-i = λ now. now.s.old ≡ bf.xor_key now.args.s.old now.key.now now.i;
+}
+
+abbrev pub blowfish-fill_salted {𝓁} : blowfish-fill_salted-given {𝓁, _}
+blowfish-fill_salted = record {
+  loop-k = λ now.
+    ((bf.fill (bf.stream_word now.salt.now) now.args.s.old now.k).0 ≡ now.s.old)
+    × ((bf.fill (bf.stream_word now.salt.now) now.args.s.old now.k).1 ≡ [ now.l, now.r ]);
+}
+
+abbrev pub blowfish-fill {𝓁} : blowfish-fill-given {𝓁, _}
+blowfish-fill = record {
+  loop-k = λ now.
+    ((bf.fill bf.no_salt now.args.s.old now.k).0 ≡ now.s.old) × ((bf.fill bf.no_salt now.args.s.old now.k).1 ≡ [ now.l, now.r ]);
+}
+
+abbrev pub blowfish-setup {𝓁} : blowfish-setup-given {𝓁, _}
+blowfish-setup = record {
+  loop-n = λ now.
+    (now.rounds ≡ 2 ^ now.cost) × (now.n ≤ now.rounds)
+    × (now.s ≡ bf.repeat now.n (λ state. bf.expand (bf.expand state now.key.now bf.no_salt) now.salt.now bf.no_salt)
+                 (bf.expand pi now.key.now (bf.stream_word now.salt.now)));
+  loop-n-measure = λ now. now.rounds - now.n;
+}
+
+abbrev pub blowfish-encrypt_64 {𝓁} : blowfish-encrypt_64-given {𝓁, _}
+blowfish-encrypt_64 = record {
+  loop-i = λ now. now.b ≡ bf.encrypt_times now.s.now now.i now.block;
+}
+
+abbrev pub blowfish-bytes_of {𝓁} : blowfish-bytes_of-given {𝓁, _}
+blowfish-bytes_of = record {
+  loop-i = λ now.
+    (now.i ≤ 6) × (length now.out ≡ 24) × (take (4 * now.i) now.out ≡ bf.bytes_of (take now.i now.h.now));
+  loop-i-measure = λ now. 6 - now.i;
+}
+
+abbrev pub radix-encode {𝓁} : radix-encode-given {𝓁, _}
+radix-encode = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≡ length now.bytes.now)
+    × (now.out.old ++ h.encode (drop now.i now.bytes.now) ≡ now.args.out.old ++ h.encode now.bytes.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub radix-decode {𝓁} : radix-decode-given {𝓁, _}
+radix-decode = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≡ length now.text.now)
+    × ((d : List ℕ) × (now.out.old ≡ now.args.out.old ++ d)
+      × (h.prepend d (h.decode (drop now.i now.text.now)) ≡ h.decode now.text.now));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub hash-ascii {𝓁} : hash-ascii-given {𝓁, _}
+hash-ascii = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (h.all_ascii (drop now.i now.bytes.now) ≡ h.all_ascii now.bytes.now);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub hash-same {𝓁} : hash-same-given {𝓁, _}
+hash-same = record {
+  loop-i = λ now. eqb now.d 0 ≡ h.same (take now.i now.a.now) (take now.i now.b.now);
+}

@@ -1,0 +1,13 @@
+-- Copyright 2026 The sm3-rattle Authors
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Words for the steps inside this crate.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+
+-- `old` with `new` written over it from `at` on
+abbrev pub paste : (at : ℕ) (old new : List ℕ) → List ℕ
+paste at old new = take at old ++ (new ++ drop (at + length new) old)

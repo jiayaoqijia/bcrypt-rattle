@@ -1,0 +1,519 @@
+-- Copyright 2026 The bcrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves. The lemmas that they cite are beside this file.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+pub mod Steps
+pub mod Radix
+pub mod Check
+pub mod Key
+pub mod Parse
+
+from Rattle.bcrypt.crate.proofs.Bytes use bytes-next, put-is
+from Rattle.bcrypt.crate.proofs.Key use key-long, key-short
+from Rattle.bcrypt.crate.proofs.Parse use
+    all-some, all-some-not, cost-none, digest-none, elem-byte, salt-none, sized, to-is
+from Rattle.bcrypt.crate.proofs.Check use ascii-bad, ascii-end, ascii-next, same-next
+from Rattle.bcrypt.crate.proofs.Radix use
+    dec-bad2, dec-bad3, dec-bad4, dec-end0, dec-end2, dec-end3, dec-lone, dec-next, dec-start, done-no, done-yes,
+    enc-next, enc-none, enc-one, enc-two, encoded-length, none-some, push-length
+from Rattle.bcrypt.specs.Internal use paste
+
+from RattleGenerated.Prelude use None, Ok, Option, Some, false, leb, true, ◌&&◌
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use inl, inr
+from Rattle.bcrypt.crate.needs use
+    blowfish-f-returns-goal, blowfish-encrypt-loop-i-init-goal, blowfish-encrypt-loop-i-preserved-goal,
+    blowfish-encrypt-returns-goal, blowfish-stream_word-returns-goal, blowfish-xor_key-loop-i-init-goal,
+    blowfish-xor_key-loop-i-preserved-goal, blowfish-fill_salted-loop-k-init-goal,
+    blowfish-fill_salted-loop-k-preserved-goal, blowfish-fill-loop-k-init-goal, blowfish-fill-loop-k-preserved-goal,
+    blowfish-setup-loop-n-init-goal, blowfish-setup-loop-n-preserved-goal, blowfish-encrypt_64-loop-i-init-goal,
+    blowfish-encrypt_64-loop-i-preserved-goal, blowfish-bcrypt-returns-goal, blowfish-put-returns-goal,
+    blowfish-bytes_of-loop-i-init-goal, blowfish-bytes_of-loop-i-preserved-goal,
+    radix-encode-loop-i-preserved-goal, radix-encode-returns-goal, radix-decode-loop-i-init-goal,
+    radix-decode-loop-i-preserved-goal, radix-decode-returns-then-a-ne0-clause-yes-goal,
+    radix-decode-returns-then-a-ne0-2-clause-yes-goal, radix-decode-returns-then-a-ne0-3-clause-yes-goal,
+    radix-decode-returns-then-i-n-clause-yes-goal, radix-decode-returns-clause-yes-goal, radix-decode-returns-clause-no-goal,
+    hash-ascii-returns-then-bytes-ge128-goal, hash-ascii-loop-i-preserved-goal, hash-ascii-returns-goal,
+    hash-same-loop-i-init-goal, hash-same-loop-i-preserved-goal, impl-HashParts-format_for_version-returns-clause-size-goal,
+    hash-hash_password-returns-goal, hash-split_hash-returns-clause-parsed-goal,
+    hash-split_hash-returns-clause-refused-goal
+from Rattle.bcrypt.crate.proofs.Steps use
+    enc-end, enc-start, f-is, fill-next, fill-start, no-salt-block, repeat-next, stream-is, times-next, times-start,
+    two, two-rounds, xor-next, xor-start
+use Rattle.bcrypt.specs.Blowfish as bf
+use Rattle.bcrypt.specs.Hash as h
+from Rattle.bcrypt.specs.Pi use pi
+from native.Bits use two-pow-lt-two-pow
+from native.List use drop, get_or, length, length-replicate, replicate, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+pub blowfish-f-returns {𝓁} : blowfish-f-returns-goal {𝓁}
+blowfish-f-returns known =
+    f-is known.args.s.now known.args.x _ _ _ _ known.wrapping_add.result known.wrapping_add-2.result
+      known.element-s.is known.element-s-2.is known.element-s-3.is known.element-s-4.is
+      known.wrapping_add.ensures.value known.wrapping_add-2.ensures.value
+
+pub blowfish-encrypt-loop-i-init {𝓁} : blowfish-encrypt-loop-i-init-goal {𝓁}
+blowfish-encrypt-loop-i-init known =
+    enc-start known.args.s.now known.args.block _ _ known.ranges.block-length known.element-block.is
+      known.element-block-2.is
+
+pub blowfish-encrypt-loop-i-preserved {𝓁} : blowfish-encrypt-loop-i-preserved-goal {𝓁}
+blowfish-encrypt-loop-i-preserved known =
+    two-rounds known.args.s.now known.args.block known.loop-i.i _ known.loop-i.l known.loop-i.r
+      known.element-s.value known.element-s-2.value known.l.result known.f.result known.r.result known.r-2.result
+      known.f-2.result known.l-2.result known.loop-i.invariant known.element-s.is known.element-s-2.is known.l.is
+      known.f.ensures.value known.r.is known.r-2.is known.f-2.ensures.value known.l-2.is
+      (rw known.wide_words.address_space (omega known.loop-i-test.is))
+
+pub blowfish-encrypt-returns {𝓁} : blowfish-encrypt-returns-goal {𝓁}
+blowfish-encrypt-returns known =
+    enc-end known.args.s.now known.args.block known.loop-i.i known.loop-i.l known.loop-i.r known.element-s.value
+      known.element-s-2.value known.l.result known.r.result known.loop-i.invariant
+      (omega (known.loop-i.is-between, known.loop-i-test.is)) known.element-s.is known.element-s-2.is known.l.is
+      known.r.is
+
+pub blowfish-stream_word-returns {𝓁} : blowfish-stream_word-returns-goal {𝓁}
+blowfish-stream_word-returns known =
+    stream-is known.args.key.now known.args.i known.len-n.result _ _ _ _ known.from_be_bytes.result
+      known.len-n.ensures.value known.element-key.is known.element-key-2.is known.element-key-3.is
+      known.element-key-4.is known.from_be_bytes.ensures.value.0
+
+pub blowfish-xor_key-loop-i-init {𝓁} : blowfish-xor_key-loop-i-init-goal {𝓁}
+blowfish-xor_key-loop-i-init known = xor-start known.args.s.old known.args.key.now
+
+pub blowfish-xor_key-loop-i-preserved {𝓁} : blowfish-xor_key-loop-i-preserved-goal {𝓁}
+blowfish-xor_key-loop-i-preserved known =
+    xor-next known.args.s.old known.args.key.now known.loop-i.s known.loop-i.i _ known.element-s.value
+      known.stream_word.result known.loop-i.invariant known.element-s.is known.stream_word.ensures.value
+      (rw known.wide_words.address_space (omega known.loop-i-test.is))
+
+pub blowfish-fill_salted-loop-k-init {𝓁} : blowfish-fill_salted-loop-k-init-goal {𝓁}
+blowfish-fill_salted-loop-k-init known = fill-start (bf.stream_word known.args.salt.now) known.args.s.old
+
+pub blowfish-fill_salted-loop-k-preserved {𝓁} : blowfish-fill_salted-loop-k-preserved-goal {𝓁}
+blowfish-fill_salted-loop-k-preserved known =
+    fill-next (bf.stream_word known.args.salt.now) known.args.s.old known.loop-k.s known.encrypt-block.result
+      known.loop-k.k _ known.loop-k.l known.loop-k.r known.element-block.value known.element-block-2.value
+      known.loop-k.invariant.0 known.loop-k.invariant.1
+      (known.encrypt-block.ensures.value
+        ∙ ap₂ (λ a c. bf.encrypt known.loop-k.s [ bit_xor known.loop-k.l a, bit_xor known.loop-k.r c ])
+            known.stream_word.ensures.value known.stream_word-2.ensures.value)
+      known.encrypt-block.range-length known.element-block.is known.element-block-2.is
+      (rw known.wide_words.address_space (omega known.loop-k-test.is))
+
+pub blowfish-fill-loop-k-init {𝓁} : blowfish-fill-loop-k-init-goal {𝓁}
+blowfish-fill-loop-k-init known = fill-start bf.no_salt known.args.s.old
+
+pub blowfish-fill-loop-k-preserved {𝓁} : blowfish-fill-loop-k-preserved-goal {𝓁}
+blowfish-fill-loop-k-preserved known =
+    fill-next bf.no_salt known.args.s.old known.loop-k.s known.encrypt-block.result
+      known.loop-k.k _ known.loop-k.l known.loop-k.r known.element-block.value known.element-block-2.value
+      known.loop-k.invariant.0 known.loop-k.invariant.1
+      (known.encrypt-block.ensures.value ∙ no-salt-block known.loop-k.s known.loop-k.l known.loop-k.r)
+      known.encrypt-block.range-length known.element-block.is known.element-block-2.is
+      (rw known.wide_words.address_space (omega known.loop-k-test.is))
+
+pub blowfish-setup-loop-n-init {𝓁} : blowfish-setup-loop-n-init-goal {𝓁}
+unfolding bf.repeat pi
+blowfish-setup-loop-n-init known =
+    let small : 2 ^ known.args.cost < 2 ^ 64 = two-pow-lt-two-pow known.args.cost 64 (omega known.requires.unnamed-1) in
+    (known.rounds.is ∙ omega, omega,
+      known.fill_salted.ensures.value
+      ∙ ap (λ t. (bf.fill (bf.stream_word known.args.salt.now) t 521).0) known.xor_key.ensures.value)
+
+pub blowfish-setup-loop-n-preserved {𝓁} : blowfish-setup-loop-n-preserved-goal {𝓁}
+blowfish-setup-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    (inv.0, omega (known.n.is, known.loop-n-test.is),
+      known.fill-2.ensures.value
+      ∙ ap (λ t. (bf.fill bf.no_salt t 521).0) known.xor_key-3.ensures.value
+      ∙ ap (λ t. (bf.fill bf.no_salt (bf.xor_key t known.args.salt.now 18) 521).0)
+          (known.fill.ensures.value ∙ ap (λ t. (bf.fill bf.no_salt t 521).0) known.xor_key-2.ensures.value)
+      ∙ repeat-next _ _ known.loop-n.s known.loop-n.n known.n.result inv.2 known.n.is)
+
+pub blowfish-encrypt_64-loop-i-init {𝓁} : blowfish-encrypt_64-loop-i-init-goal {𝓁}
+blowfish-encrypt_64-loop-i-init known = times-start known.args.s.now known.args.block
+
+pub blowfish-encrypt_64-loop-i-preserved {𝓁} : blowfish-encrypt_64-loop-i-preserved-goal {𝓁}
+blowfish-encrypt_64-loop-i-preserved known =
+    known.encrypt-b.ensures.value
+    ∙ times-next known.args.s.now known.loop-i.b known.args.block known.loop-i.i _ known.loop-i.invariant
+        (rw known.wide_words.address_space (omega known.loop-i-test.is))
+
+pub blowfish-put-returns {𝓁} : blowfish-put-returns-goal {𝓁}
+blowfish-put-returns known =
+    known.end-target
+    ∙ put-is known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest
+        known.split_at_mut.ensures.writes_back known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+pub blowfish-bytes_of-loop-i-init {𝓁} : blowfish-bytes_of-loop-i-init-goal {𝓁}
+unfolding bf.bytes_of
+blowfish-bytes_of-loop-i-init known = (omega, length-replicate 24 0, refl)
+
+pub blowfish-bytes_of-loop-i-preserved {𝓁} : blowfish-bytes_of-loop-i-preserved-goal {𝓁}
+blowfish-bytes_of-loop-i-preserved known =
+    (omega (known.loop-i-test.is, known.i.is), known.ranges-returned-out.out-length,
+      rw known.i.is
+        (ap (take (4 * (known.loop-i.i + 1)))
+          (known.put.ensures.value
+          ∙ ap (paste (4 * known.loop-i.i) known.loop-i.out) known.to_be_bytes.ensures.value)
+        ∙ bytes-next known.loop-i.out known.args.h.now known.loop-i.i known.element-h.value
+            (omega (known.loop-i-test.is, known.loop-i.invariant.1)) known.element-h.is
+            known.loop-i.invariant.2))
+
+pub blowfish-bcrypt-returns {𝓁} : blowfish-bcrypt-returns-goal {𝓁}
+blowfish-bcrypt-returns known =
+    let S = known.setup-s.ensures.value in
+    let A : [ known.element-a.value, known.element-a-2.value ]
+        ≡ bf.encrypt_times (bf.setup known.args.cost known.args.salt known.args.password.now) 64 [ 0x4f727068, 0x65616e42 ] =
+      sym (two _ _ _ known.encrypt_64-a.range-length known.element-a.is known.element-a-2.is)
+      ∙ known.encrypt_64-a.ensures.value ∙ ap (λ s. bf.encrypt_times s 64 [ 0x4f727068, 0x65616e42 ]) S in
+    let B : [ known.element-b.value, known.element-b-2.value ]
+        ≡ bf.encrypt_times (bf.setup known.args.cost known.args.salt known.args.password.now) 64 [ 0x65686f6c, 0x64657253 ] =
+      sym (two _ _ _ known.encrypt_64-b.range-length known.element-b.is known.element-b-2.is)
+      ∙ known.encrypt_64-b.ensures.value ∙ ap (λ s. bf.encrypt_times s 64 [ 0x65686f6c, 0x64657253 ]) S in
+    let C : [ known.element-c.value, known.element-c-2.value ]
+        ≡ bf.encrypt_times (bf.setup known.args.cost known.args.salt known.args.password.now) 64 [ 0x63727944, 0x6f756274 ] =
+      sym (two _ _ _ known.encrypt_64-c.range-length known.element-c.is known.element-c-2.is)
+      ∙ known.encrypt_64-c.ensures.value ∙ ap (λ s. bf.encrypt_times s 64 [ 0x63727944, 0x6f756274 ]) S in
+    known.bytes_of.ensures.value ∙ (λ i. bf.bytes_of (A i ++ B i ++ C i))
+
+pub radix-encode-loop-i-preserved {𝓁} : radix-encode-loop-i-preserved-goal {𝓁}
+radix-encode-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    (omega (known.i.is, known.loop-i-test.is), inv.1,
+      rw known.i.is
+        (enc-next known.loop-i.out known.borrow-push.new known.borrow-push-2.new known.borrow-push-3.new
+          known.borrow-push-4.new known.args.bytes.now _ known.loop-i.i known.element-bytes.value
+          known.element-bytes-2.value known.element-bytes-3.value known.chr.result known.chr-2.result
+          known.chr-3.result known.chr-4.result inv.2 known.element-bytes.is known.element-bytes-2.is
+          known.element-bytes-3.is known.chr.ensures.value known.chr.ensures.small known.push.ensures.value
+          known.chr-2.ensures.value known.chr-2.ensures.small known.push-2.ensures.value
+          known.chr-3.ensures.value known.chr-3.ensures.small known.push-3.ensures.value
+          known.chr-4.ensures.value known.chr-4.ensures.small known.push-4.ensures.value))
+
+pub radix-encode-returns {𝓁} : radix-encode-returns-goal {𝓁}
+radix-encode-returns known =
+    let inv = known.loop-i.invariant in
+    elim known.if-i-n.branch [
+      | inl way ↦
+          enc-two known.loop-i.out way.borrow-push-then-i-n.new way.borrow-push-then-i-n-2.new known.args.out.new
+            known.args.bytes.now _ known.loop-i.i way.element-bytes.value way.element-bytes-2.value
+            way.chr-then-i-n.result way.chr-then-i-n-2.result way.chr-then-i-n-3.result inv.2
+            (way.if-i-n.is ∙ inv.1) way.element-bytes.is way.element-bytes-2.is
+            way.chr-then-i-n.ensures.value way.chr-then-i-n.ensures.small way.push-then-i-n.ensures.value
+            way.chr-then-i-n-2.ensures.value way.chr-then-i-n-2.ensures.small way.push-then-i-n-2.ensures.value
+            way.chr-then-i-n-3.ensures.value way.chr-then-i-n-3.ensures.small way.push-then-i-n-3.ensures.value
+      | inr way ↦
+          elim way.if-i-n-else-i-n.branch [
+            | inl w ↦
+                enc-one known.loop-i.out w.borrow-push-then-i-n-4.new known.args.out.new known.args.bytes.now _
+                  known.loop-i.i w.element-bytes.value w.chr-then-i-n-4.result w.chr-then-i-n-5.result inv.2
+                  (w.if-i-n-else-i-n.is ∙ inv.1) w.element-bytes.is
+                  w.chr-then-i-n-4.ensures.value w.chr-then-i-n-4.ensures.small w.push-then-i-n-4.ensures.value
+                  w.chr-then-i-n-5.ensures.value w.chr-then-i-n-5.ensures.small w.push-then-i-n-5.ensures.value
+            | inr w ↦
+                w.end-out
+                ∙ enc-none known.loop-i.out known.args.bytes.now _ known.loop-i.i inv.2
+                    (omega (inv.0, inv.1, known.loop-i-test.is, way.if-i-n.is, w.if-i-n-else-i-n.is))
+          ]
+    ]
+
+pub radix-decode-loop-i-init {𝓁} : radix-decode-loop-i-init-goal {𝓁}
+radix-decode-loop-i-init known =
+    let s = dec-start known.args.out.old known.args.text.now in (omega, known.len-n.ensures.value, ([], s.0, s.1))
+
+pub radix-decode-loop-i-preserved {𝓁} : radix-decode-loop-i-preserved-goal {𝓁}
+radix-decode-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    (omega (known.i.is, known.loop-i-test.is), inv.1,
+      rw known.i.is
+        (dec-next known.args.out.old known.loop-i.out known.borrow-push.new known.borrow-push-2.new
+          known.borrow-push-3.new inv.2.0 known.args.text.now _ known.loop-i.i known.element-text.value
+          known.element-text-2.value known.element-text-3.value known.element-text-4.value known.value.result
+          known.value-2.result known.value-3.result known.value-4.result inv.2.1 inv.2.2 known.element-text.is
+          known.element-text-2.is known.element-text-3.is known.element-text-4.is
+          known.value.ensures.value known.value.ensures.small known.value-2.ensures.value known.value-2.ensures.small
+          known.value-3.ensures.value known.value-3.ensures.small known.value-4.ensures.value known.value-4.ensures.small
+          known.if-a-ne0.is known.push.ensures.value known.push-2.ensures.value known.push-3.ensures.value))
+
+pub radix-decode-returns-then-a-ne0-clause-yes {𝓁} : radix-decode-returns-then-a-ne0-clause-yes-goal {𝓁}
+radix-decode-returns-then-a-ne0-clause-yes known bytes h =
+    let inv = known.loop-i.invariant in
+    none-some _ bytes
+      (dec-bad4 inv.2.0 known.args.text.now _ known.loop-i.i known.element-text.value known.element-text-2.value
+        known.element-text-3.value known.element-text-4.value known.value.result known.value-2.result
+        known.value-3.result known.value-4.result inv.2.2 known.element-text.is known.element-text-2.is
+        known.element-text-3.is known.element-text-4.is
+        known.value.ensures.value known.value.ensures.small known.value-2.ensures.value known.value-2.ensures.small
+        known.value-3.ensures.value known.value-3.ensures.small known.value-4.ensures.value known.value-4.ensures.small
+        known.if-a-ne0.is)
+      h
+
+pub radix-decode-returns-then-a-ne0-2-clause-yes {𝓁} : radix-decode-returns-then-a-ne0-2-clause-yes-goal {𝓁}
+radix-decode-returns-then-a-ne0-2-clause-yes known bytes h =
+    let inv = known.loop-i.invariant in
+    none-some _ bytes
+      (dec-bad3 inv.2.0 known.args.text.now _ known.loop-i.i known.element-text.value known.element-text-2.value
+        known.element-text-3.value known.value-then-i-n.result known.value-then-i-n-2.result
+        known.value-then-i-n-3.result inv.2.2 (known.if-i-n.is ∙ inv.1) known.element-text.is known.element-text-2.is
+        known.element-text-3.is known.value-then-i-n.ensures.value known.value-then-i-n.ensures.small
+        known.value-then-i-n-2.ensures.value known.value-then-i-n-2.ensures.small
+        known.value-then-i-n-3.ensures.value known.value-then-i-n-3.ensures.small known.if-a-ne0-then-i-n.is)
+      h
+
+pub radix-decode-returns-then-a-ne0-3-clause-yes {𝓁} : radix-decode-returns-then-a-ne0-3-clause-yes-goal {𝓁}
+radix-decode-returns-then-a-ne0-3-clause-yes known bytes h =
+    let inv = known.loop-i.invariant in
+    none-some _ bytes
+      (dec-bad2 inv.2.0 known.args.text.now _ known.loop-i.i known.element-text.value known.element-text-2.value
+        known.value-then-i-n-4.result known.value-then-i-n-5.result inv.2.2 (known.if-i-n-else-i-n.is ∙ inv.1)
+        known.element-text.is known.element-text-2.is known.value-then-i-n-4.ensures.value
+        known.value-then-i-n-4.ensures.small known.value-then-i-n-5.ensures.value known.value-then-i-n-5.ensures.small
+        known.if-a-ne0-then-i-n-2.is)
+      h
+
+pub radix-decode-returns-then-i-n-clause-yes {𝓁} : radix-decode-returns-then-i-n-clause-yes-goal {𝓁}
+radix-decode-returns-then-i-n-clause-yes known bytes h =
+    let inv = known.loop-i.invariant in
+    none-some _ bytes
+      (dec-lone inv.2.0 known.args.text.now _ known.loop-i.i inv.2.2 (known.if-i-n-else-i-n-2.is ∙ inv.1)
+        (omega (known.if-i-n-else-i-n-2.is, inv.1)))
+      h
+
+pub radix-decode-returns-clause-yes {𝓁} : radix-decode-returns-clause-yes-goal {𝓁}
+radix-decode-returns-clause-yes known =
+    let inv = known.loop-i.invariant in
+    elim known.if-i-n.branch [
+      | inl way ↦
+          done-yes _ known.args.out.old known.args.out.new _
+            (dec-end3 known.args.out.old known.loop-i.out way.borrow-push-then-i-n.new known.args.out.new inv.2.0
+              known.args.text.now _ known.loop-i.i way.element-text.value way.element-text-2.value
+              way.element-text-3.value way.value-then-i-n.result way.value-then-i-n-2.result way.value-then-i-n-3.result
+              inv.2.1 inv.2.2 (way.if-i-n.is ∙ inv.1) way.element-text.is way.element-text-2.is way.element-text-3.is
+              way.value-then-i-n.ensures.value way.value-then-i-n.ensures.small
+              way.value-then-i-n-2.ensures.value way.value-then-i-n-2.ensures.small
+              way.value-then-i-n-3.ensures.value way.value-then-i-n-3.ensures.small way.if-a-ne0-then-i-n.is
+              way.push-then-i-n.ensures.value way.push-then-i-n-2.ensures.value)
+      | inr way ↦
+          elim way.if-i-n-else-i-n.branch [
+            | inl w ↦
+                done-yes _ known.args.out.old known.args.out.new _
+                  (dec-end2 known.args.out.old known.loop-i.out known.args.out.new inv.2.0 known.args.text.now _
+                    known.loop-i.i w.element-text.value w.element-text-2.value w.value-then-i-n-4.result
+                    w.value-then-i-n-5.result inv.2.1 inv.2.2 (w.if-i-n-else-i-n.is ∙ inv.1) w.element-text.is
+                    w.element-text-2.is w.value-then-i-n-4.ensures.value w.value-then-i-n-4.ensures.small
+                    w.value-then-i-n-5.ensures.value w.value-then-i-n-5.ensures.small w.if-a-ne0-then-i-n-2.is
+                    w.push-then-i-n-3.ensures.value)
+            | inr w ↦
+                let e = dec-end0 known.args.out.old known.loop-i.out inv.2.0 known.args.text.now _ known.loop-i.i
+                  inv.2.1 inv.2.2
+                  (omega (inv.0, inv.1, known.loop-i-test.is, way.if-i-n.is, w.if-i-n-else-i-n.is,
+                    w.if-i-n-else-i-n-2.is)) in
+                done-yes _ known.args.out.old known.args.out.new _ (e.0, w.end-out ∙ e.1)
+          ]
+    ]
+
+pub radix-decode-returns-clause-no {𝓁} : radix-decode-returns-clause-no-goal {𝓁}
+radix-decode-returns-clause-no known =
+    let inv = known.loop-i.invariant in
+    elim known.if-i-n.branch [
+      | inl way ↦
+          done-no _ _
+            (dec-end3 known.args.out.old known.loop-i.out way.borrow-push-then-i-n.new known.args.out.new inv.2.0
+              known.args.text.now _ known.loop-i.i way.element-text.value way.element-text-2.value
+              way.element-text-3.value way.value-then-i-n.result way.value-then-i-n-2.result way.value-then-i-n-3.result
+              inv.2.1 inv.2.2 (way.if-i-n.is ∙ inv.1) way.element-text.is way.element-text-2.is way.element-text-3.is
+              way.value-then-i-n.ensures.value way.value-then-i-n.ensures.small
+              way.value-then-i-n-2.ensures.value way.value-then-i-n-2.ensures.small
+              way.value-then-i-n-3.ensures.value way.value-then-i-n-3.ensures.small way.if-a-ne0-then-i-n.is
+              way.push-then-i-n.ensures.value way.push-then-i-n-2.ensures.value).0
+      | inr way ↦
+          elim way.if-i-n-else-i-n.branch [
+            | inl w ↦
+                done-no _ _
+                  (dec-end2 known.args.out.old known.loop-i.out known.args.out.new inv.2.0 known.args.text.now _
+                    known.loop-i.i w.element-text.value w.element-text-2.value w.value-then-i-n-4.result
+                    w.value-then-i-n-5.result inv.2.1 inv.2.2 (w.if-i-n-else-i-n.is ∙ inv.1) w.element-text.is
+                    w.element-text-2.is w.value-then-i-n-4.ensures.value w.value-then-i-n-4.ensures.small
+                    w.value-then-i-n-5.ensures.value w.value-then-i-n-5.ensures.small w.if-a-ne0-then-i-n-2.is
+                    w.push-then-i-n-3.ensures.value).0
+            | inr w ↦
+                done-no _ _
+                  (dec-end0 known.args.out.old known.loop-i.out inv.2.0 known.args.text.now _ known.loop-i.i
+                    inv.2.1 inv.2.2
+                    (omega (inv.0, inv.1, known.loop-i-test.is, way.if-i-n.is, w.if-i-n-else-i-n.is,
+                      w.if-i-n-else-i-n-2.is))).0
+          ]
+    ]
+
+pub hash-ascii-returns-then-bytes-ge128 {𝓁} : hash-ascii-returns-then-bytes-ge128-goal {𝓁}
+hash-ascii-returns-then-bytes-ge128 known =
+    ascii-bad known.args.bytes.now known.loop-i.i known.element-bytes.value known.loop-i.invariant.1
+      known.element-bytes.is known.if-bytes-ge128.is
+
+pub hash-ascii-loop-i-preserved {𝓁} : hash-ascii-loop-i-preserved-goal {𝓁}
+hash-ascii-loop-i-preserved known =
+    (omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+      rw known.i.is
+        (ascii-next known.args.bytes.now known.loop-i.i known.element-bytes.value known.loop-i.invariant.1
+          known.element-bytes.is known.if-bytes-ge128.is))
+
+pub hash-ascii-returns {𝓁} : hash-ascii-returns-goal {𝓁}
+hash-ascii-returns known =
+    ascii-end known.args.bytes.now known.loop-i.i known.loop-i.invariant.1
+      (omega (known.loop-i-test.is, known.len.ensures.value))
+
+pub hash-same-loop-i-init {𝓁} : hash-same-loop-i-init-goal {𝓁}
+unfolding h.same
+hash-same-loop-i-init known = refl
+
+pub hash-same-loop-i-preserved {𝓁} : hash-same-loop-i-preserved-goal {𝓁}
+hash-same-loop-i-preserved known =
+    rw known.wide_words.address_space
+      (let next : (known.loop-i.i + 1) % 2 ^ 64 ≡ known.loop-i.i + 1 = omega known.loop-i-test.is in
+        rw next
+          (same-next known.args.a.now known.args.b.now known.loop-i.i known.element-a.value known.element-b.value
+            known.loop-i.d known.d.result known.loop-i-test.is known.ranges.a-length known.ranges.b-length
+            known.loop-i.invariant known.element-a.is known.element-b.is known.d.is))
+
+pub impl-HashParts-format_for_version-returns-clause-size {𝓁} : impl-HashParts-format_for_version-returns-clause-size-goal {𝓁}
+impl-HashParts-format_for_version-returns-clause-size known =
+    let l1 = push-length _ _ 36 known.push.ensures.value omega in
+    let l2 = push-length _ _ 50 known.push-2.ensures.value omega in
+    let l3 = push-length _ _ known.letter.result known.push-3.ensures.value known.letter.ensures.small in
+    let l4 = push-length _ _ 36 known.push-4.ensures.value omega in
+    let l5 = push-length _ _ known.digit.result known.push-5.ensures.value (omega known.digit.ensures.value) in
+    let l6 = push-length _ _ known.digit-2.result known.push-6.ensures.value (omega known.digit-2.ensures.value) in
+    let l7 = push-length _ _ 36 known.push-7.ensures.value omega in
+    let e1 = encoded-length _ _ _ known.encode.ensures.value in
+    let e2 = encoded-length _ _ _ known.encode-2.ensures.value in
+      omega only (l1, l2, l3, l4, l5, l6, l7, e1, e2, ap length known.new-s.ensures.value,
+        known.ranges-fields_of-self.self-salt-length, known.ranges-fields_of-self.self-hash-length)
+
+pub hash-hash_password-returns {𝓁} : hash-hash_password-returns-goal {𝓁}
+hash-hash_password-returns known =
+    let password = known.args.password.now in
+    let n_is : known.len-n.result ≡ length password = known.len-n.ensures.value in
+    let key : take known.if-copy_len-lt72.used known.borrow-put.new ≡ h.key_of password =
+      elim known.if-n-lt72.branch [
+        | inl way ↦
+            elim known.if-copy_len-lt72.branch [
+              | inl w ↦
+                  key-short password known.borrow-put.new known.if-n-lt72.copy_len known.if-copy_len-lt72.used
+                    (way.copy_len-is ∙ n_is) (omega (way.copy_len-is, way.if-n-lt72.is))
+                    (w.used-is ∙ w.used.is) (known.put.ensures.value ∙ ap (paste 0 (replicate 72 0)) known.split_at.ensures.front)
+              | inr w ↦ absurd (omega (way.copy_len-is, way.if-n-lt72.is, w.if-copy_len-lt72.is))
+            ]
+        | inr way ↦
+            elim known.if-copy_len-lt72.branch [
+              | inl w ↦ absurd (omega (way.copy_len-is, w.if-copy_len-lt72.is))
+              | inr w ↦
+                  key-long password known.borrow-put.new known.if-n-lt72.copy_len known.if-copy_len-lt72.used
+                    way.copy_len-is (omega (n_is, way.if-n-lt72.is)) w.used-is (known.put.ensures.value ∙ ap (paste 0 (replicate 72 0)) known.split_at.ensures.front)
+            ]
+      ] in
+    let out : known.borrow-copy_from_slice.new ≡ h.digest known.args.cost known.args.salt password =
+      known.copy_from_slice.ensures.value ∙ known.split_at-3.ensures.front
+      ∙ ap (take 23)
+          (known.bcrypt-out.ensures.value
+          ∙ ap (bf.bcrypt known.args.cost known.args.salt) (known.split_at-2.ensures.front ∙ key)) in
+    let ok : (leb 4 known.args.cost && leb known.args.cost 31) ≡ true =
+      grind (known.if-cost-lt4.is, known.if-cost-gt31.is) in
+    let ok2 : (known.args.strict && leb 72 (length password)) ≡ false =
+      elim known.not-then-strict.branch [
+        | inl way ↦ rw way.if-strict.is refl
+        | inr way ↦ rw way.if-strict.is (grind (way.if-n-ge72.is, n_is))
+      ] in
+      rw (ok, ok2, out) refl
+
+
+pub hash-split_hash-returns-clause-parsed {𝓁} : hash-split_hash-returns-clause-parsed-goal {𝓁}
+hash-split_hash-returns-clause-parsed known p got =
+    let text = known.args.hash.now in
+    let d1 : Option (List ℕ) = h.decode (drop 7 (take 29 text)) in
+    let d2 : Option (List ℕ) = h.decode (drop 29 text) in
+    let c : Option ℕ = h.cost_of (get_or text 4 0) (get_or text 5 0) in
+    let t : h.shape text ≡ true = sym known.shape.ensures.value ∙ known.if-not-shape.is in
+    let pa : h.parse text ≡ h.assemble c d1 d2 = rw t refl in
+    let cr : known.cost_of-cost.result ≡ c =
+      known.cost_of-cost.ensures.value
+      ∙ ap₂ h.cost_of (elem-byte text 4 _ known.element-hash.is) (elem-byte text 5 _ known.element-hash-2.is) in
+    let sr : known.decode_to-salt.result ≡ sized 16 d1 =
+      to-is 16 _ _ known.decode_to-salt.ensures.fits known.decode_to-salt.ensures.fails
+        known.decode_to-salt.ensures.wrong
+      ∙ ap (λ l. sized 16 (h.decode l)) (known.split_at-2.ensures.rest ∙ ap (drop 7) known.split_at.ensures.front) in
+    let hr : known.decode_to-digest.result ≡ sized 23 d2 =
+      to-is 23 _ _ known.decode_to-digest.ensures.fits known.decode_to-digest.ensures.fails
+        known.decode_to-digest.ensures.wrong
+      ∙ ap (λ l. sized 23 (h.decode l)) known.split_at-3.ensures.rest in
+    let g : h.assemble c d1 d2 ≡ Some p = sym pa ∙ got in
+    elim known.match.branch [
+      | inl way ↦
+          elim way.match-in-Some.branch [
+            | inl w ↦
+                elim w.match-in-Some-2.branch [
+                  | inl v ↦
+                      way.value-is ∙ w.value-is ∙ v.value-is
+                      ∙ ap Ok (all-some c d1 d2 way.in-Some.field-0 w.in-Some-2.field-0 v.in-Some-3.field-0 p
+                          (sym cr ∙ way.in-Some.is) (sym w.in-Some-2.is ∙ sr) (sym v.in-Some-3.is ∙ hr) g)
+                  | inr v ↦
+                      digest-none c d1 d2 way.in-Some.field-0 w.in-Some-2.field-0 p (sym cr ∙ way.in-Some.is)
+                        (sym w.in-Some-2.is ∙ sr) (sym v.in-None.is ∙ hr) g
+                ]
+            | inr w ↦ salt-none c d1 d2 way.in-Some.field-0 p (sym cr ∙ way.in-Some.is) (sym w.in-None-2.is ∙ sr) g
+          ]
+      | inr way ↦ cost-none c d1 d2 p (sym cr ∙ way.in-None-3.is) g
+    ]
+
+pub hash-split_hash-returns-clause-refused {𝓁} : hash-split_hash-returns-clause-refused-goal {𝓁}
+hash-split_hash-returns-clause-refused known none =
+    let text = known.args.hash.now in
+    let d1 : Option (List ℕ) = h.decode (drop 7 (take 29 text)) in
+    let d2 : Option (List ℕ) = h.decode (drop 29 text) in
+    let c : Option ℕ = h.cost_of (get_or text 4 0) (get_or text 5 0) in
+    let t : h.shape text ≡ true = sym known.shape.ensures.value ∙ known.if-not-shape.is in
+    let pa : h.parse text ≡ h.assemble c d1 d2 = rw t refl in
+    let cr : known.cost_of-cost.result ≡ c =
+      known.cost_of-cost.ensures.value
+      ∙ ap₂ h.cost_of (elem-byte text 4 _ known.element-hash.is) (elem-byte text 5 _ known.element-hash-2.is) in
+    let sr : known.decode_to-salt.result ≡ sized 16 d1 =
+      to-is 16 _ _ known.decode_to-salt.ensures.fits known.decode_to-salt.ensures.fails
+        known.decode_to-salt.ensures.wrong
+      ∙ ap (λ l. sized 16 (h.decode l)) (known.split_at-2.ensures.rest ∙ ap (drop 7) known.split_at.ensures.front) in
+    let hr : known.decode_to-digest.result ≡ sized 23 d2 =
+      to-is 23 _ _ known.decode_to-digest.ensures.fits known.decode_to-digest.ensures.fails
+        known.decode_to-digest.ensures.wrong
+      ∙ ap (λ l. sized 23 (h.decode l)) known.split_at-3.ensures.rest in
+    let g : h.assemble c d1 d2 ≡ None = sym pa ∙ none in
+    elim known.match.branch [
+      | inl way ↦
+          elim way.match-in-Some.branch [
+            | inl w ↦
+                elim w.match-in-Some-2.branch [
+                  | inl v ↦
+                      let bad = all-some-not c d1 d2 way.in-Some.field-0 w.in-Some-2.field-0 v.in-Some-3.field-0
+                          (sym cr ∙ way.in-Some.is) (sym w.in-Some-2.is ∙ sr) (sym v.in-Some-3.is ∙ hr) g in
+                        absurd cc
+                  | inr v ↦ ap h.is_invalid (way.value-is ∙ w.value-is ∙ v.value-is)
+                ]
+            | inr w ↦ ap h.is_invalid (way.value-is ∙ w.value-is)
+          ]
+      | inr way ↦ ap h.is_invalid way.value-is
+    ]
